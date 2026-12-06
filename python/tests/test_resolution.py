@@ -65,8 +65,12 @@ def test_resolution_resolve_existing():
     )
     
     assert existing_id == 2
-    # No commit needed if no aliases are updated
-    assert conn.committed is False
+    # A repeat sighting raises the entity's scores to the highest reported
+    # (missing values count as "unknown" = 0.5), and that update is committed.
+    queries = [" ".join(q.split()) for q in conn.cursor_obj.queries]
+    assert "SET confidence = GREATEST(confidence, %s)" in queries[1]
+    assert conn.cursor_obj.params[1][:3] == (0.5, 0.5, 2)
+    assert conn.committed is True
 
 def test_resolution_resolve_and_update_aliases():
     conn = MockDBConnection()
