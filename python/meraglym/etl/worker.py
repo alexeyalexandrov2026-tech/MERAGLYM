@@ -14,7 +14,7 @@ from meraglym.etl.ingest_arf import run_etl
 
 # Importing the package registers every adapter (see meraglym/osint/__init__.py).
 import meraglym.osint  # noqa: F401
-from meraglym.osint._util import PERMANENT_ERROR_PREFIXES
+from meraglym.osint._util import PERMANENT_ERROR_PREFIXES, service_error
 
 POLL_INTERVAL = float(os.environ.get("WORKER_POLL_INTERVAL", "2"))
 MAX_OBSERVATIONS = int(os.environ.get("WORKER_MAX_OBSERVATIONS", "500"))
@@ -34,9 +34,16 @@ def _now():
 
 
 def _is_permanent(exc: BaseException) -> bool:
-    if isinstance(exc, ValueError):
-        return True
+    """Only deliberately classified errors (see _util.PERMANENT_ERROR_PREFIXES) skip retries.
+
+    Any other exception, including a bare ValueError such as a JSONDecodeError
+    from a tool's output, is treated as transient and keeps its traceback.
+    """
     return str(exc).startswith(PERMANENT_ERROR_PREFIXES)
+
+
+# Adapter.region -> Prisma Region enum used by the "Source" table.
+_SOURCE_REGIONS = {"RU": "CIS", "GLOBAL": "GLOBAL"}
 
 
 class _Heartbeat:
@@ -86,7 +93,7 @@ class _Heartbeat:
                 conn.close()
 
 
-def _run_job(conn, job_type: str, payload: dict) -> dict:
+def _run_job(conn, job_id: int, job_type: str, payload: dict) -> dict:
     if job_type == "ingest_arf":
         source = payload.get("file_path", "https://raw.githubusercontent.com/lockfale/OSINT-Framework/master/public/arf.json")
         if not (source.startswith("http://") or source.startswith("https://")):
@@ -102,41 +109,58 @@ def _run_job(conn, job_type: str, payload: dict) -> dict:
 
         adapter_id = payload.get("adapter_identifier")
         if not adapter_id:
-            raise ValueError("run_adapter job requires 'adapter_identifier' in payload.")
+            raise ValueError("INVALID_INPUT: run_adapter job requires 'adapter_identifier' in payload.")
 
         adapter = registry.get_adapter(adapter_id)
         started = time.monotonic()
-        observations = asyncio.run(asyncio.wait_for(adapter.execute(payload), ADAPTER_TIMEOUT))
-        truncated = len(observations) > MAX_OBSERVATIONS
+        try:
+            observations = asyncio.run(asyncio.wait_for(adapter.execute(payload), ADAPTER_TIMEOUT))
+        except TimeoutError:  # asyncio.TimeoutError is TimeoutError on Python 3.11+
+            raise service_error(f"adapter '{adapter_id}' did not finish within {int(ADAPTER_TIMEOUT)}s") from None
+        total = len(observations)
+        truncated = total > MAX_OBSERVATIONS
         observations = observations[:MAX_OBSERVATIONS]
+        kept = [obs for obs in observations if obs.get("entity_value")]
+        dropped = len(observations) - len(kept)
 
-        resolution_engine = EntityResolutionEngine(conn)
-        resolved_observations = []
+        # Entities and observations go into the job's transaction; process_job
+        # commits them together with COMPLETED, or rolls them back on failure.
+        resolution_engine = EntityResolutionEngine(conn, autocommit=False)
+        source_id = resolution_engine.ensure_source(adapter_id, _SOURCE_REGIONS.get(getattr(adapter, "region", "GLOBAL"), "GLOBAL"))
 
-        for obs in observations:
-            if not obs.get("entity_value"):
-                continue
+        # Write in (type, value) order so concurrent jobs lock shared entities in
+        # the same order (no deadlocks); results keep the adapter's order.
+        for i in sorted(range(len(kept)), key=lambda i: (str(kept[i]["entity_type"]), str(kept[i]["entity_value"]))):
+            obs = kept[i]
             entity_id = resolution_engine.insert_or_resolve(
                 entity_type=obs["entity_type"],
                 value=str(obs["entity_value"]),
                 metadata=obs.get("metadata"),
-                confidence=obs.get("confidence", 1.0),
-                reliability=obs.get("reliability", 1.0),
+                confidence=obs.get("confidence"),
+                reliability=obs.get("reliability"),
                 aliases=(obs.get("metadata") or {}).get("aliases", [])
             )
+            resolution_engine.record_observation(entity_id, source_id, {
+                "job_id": job_id,
+                "adapter": adapter_id,
+                "confidence": obs.get("confidence"),
+                "reliability": obs.get("reliability"),
+                "metadata": obs.get("metadata"),
+            })
             obs["resolved_entity_id"] = entity_id
-            resolved_observations.append(obs)
 
         return {
             "status": "success",
             "adapter": adapter_id,
-            "count": len(resolved_observations),
+            "count": len(kept),
+            "total": total,
             "truncated": truncated,
+            "dropped": dropped,
             "duration_seconds": round(time.monotonic() - started, 1),
-            "observations": resolved_observations,
+            "observations": kept,
         }
 
-    raise ValueError(f"Unknown job type: {job_type}")
+    raise ValueError(f"INVALID_INPUT: Unknown job type: {job_type}")
 
 
 def process_job(
@@ -166,7 +190,7 @@ def process_job(
 
         heartbeat = _Heartbeat(job_id, heartbeat_connect) if heartbeat_connect else contextlib.nullcontext()
         with heartbeat:
-            result = _run_job(conn, job_type, payload)
+            result = _run_job(conn, job_id, job_type, payload)
 
         # Mark as completed
         with conn.cursor() as cur:

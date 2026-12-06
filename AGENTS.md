@@ -21,7 +21,18 @@ results in `Entity` and `Job.result`.
   are false. Do not cite them as the current state.
 - **Adapter list lives in two places.** `ALL_ADAPTER_IDENTIFIERS` in
   `python/meraglym/osint/__init__.py` and `JOB_ADAPTERS` in
-  `src/lib/jobAdapters.ts` must match; nothing checks this automatically.
+  `src/lib/jobAdapters.ts` must match; `python/tests/test_adapter_contract.py`
+  fails when they drift.
+- **Where a fact came from.** Each adapter result is stored as an `Observation`
+  (entity, `Source` = adapter id, time, payload with `job_id`, confidence,
+  metadata). An entity's own confidence is the highest any observation gave.
+  A job's entities and observations are committed together with its COMPLETED
+  status; a failed job leaves none. `CorrelationEngine` is not wired in (see
+  its docstring).
+- **Errors.** Only messages starting with a prefix in
+  `_util.PERMANENT_ERROR_PREFIXES` (e.g. `INVALID_INPUT:`) fail a job at once;
+  everything else is retried and keeps its traceback. Prefix deliberate
+  bad-input errors; don't rely on a bare `ValueError`.
 - **Entities are unique on `(type, value)`.** `EntityResolutionEngine.insert_or_resolve`
   upserts on that key. An adapter that emits an ambiguous type such as `Person`
   must put a record-unique part in `value` (see `mvd.py`, which appends the card
@@ -35,5 +46,5 @@ results in `Entity` and `Job.result`.
 - **Personal data.** Job payloads, results and entities can contain personal
   data. Do not commit tool outputs or reports about real people, and do not
   paste them into issues or PRs.
-- `staging_archives/` holds third-party tool sources for reference; it is not
-  MERAGLYM code.
+- Third-party tool sources (formerly `staging_archives/`) and tool outputs are
+  git-ignored; keep them outside the repository.
