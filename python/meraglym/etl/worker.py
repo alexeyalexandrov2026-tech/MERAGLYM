@@ -1,8 +1,11 @@
+import contextlib
 import json
 import os
+import threading
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional
 
 import psycopg
 
@@ -16,6 +19,14 @@ from meraglym.osint._util import PERMANENT_ERROR_PREFIXES
 POLL_INTERVAL = float(os.environ.get("WORKER_POLL_INTERVAL", "2"))
 MAX_OBSERVATIONS = int(os.environ.get("WORKER_MAX_OBSERVATIONS", "500"))
 ADAPTER_TIMEOUT = float(os.environ.get("WORKER_ADAPTER_TIMEOUT", "1200"))
+# A RUNNING job's "updatedAt" is refreshed every HEARTBEAT_INTERVAL seconds while
+# its worker is alive. A RUNNING job not refreshed for STALE_AFTER seconds is
+# treated as lost (worker crashed, was killed or restarted) and requeued.
+HEARTBEAT_INTERVAL = float(os.environ.get("WORKER_HEARTBEAT_INTERVAL", "30"))
+STALE_AFTER = float(os.environ.get("WORKER_STALE_AFTER", "300"))
+REAP_INTERVAL = float(os.environ.get("WORKER_REAP_INTERVAL", "30"))
+
+WORKER_LOST_ERROR = "WORKER_LOST: the job stopped reporting progress while RUNNING (worker crashed or was restarted)."
 
 
 def _now():
@@ -28,7 +39,120 @@ def _is_permanent(exc: BaseException) -> bool:
     return str(exc).startswith(PERMANENT_ERROR_PREFIXES)
 
 
-def process_job(conn, job_id: int, job_type: str, payload: dict, retry_count: int, max_retries: int):
+class _Heartbeat:
+    """Keep a RUNNING job's "updatedAt" fresh from a separate connection.
+
+    The heartbeat runs in its own thread with its own connection, so it keeps
+    beating while the main thread is blocked in an adapter or the ETL.
+    reap_stale_jobs() uses the missing beat to tell a dead job from a slow one.
+    """
+
+    def __init__(self, job_id: int, connect_fn: Callable[[], "psycopg.Connection"], interval: Optional[float] = None):
+        self.job_id = job_id
+        self._connect = connect_fn
+        self.interval = HEARTBEAT_INTERVAL if interval is None else interval
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name=f"job-{job_id}-heartbeat", daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join(timeout=self.interval + 30)
+        return False
+
+    def _run(self):
+        conn = None
+        while not self._stop.wait(self.interval):
+            try:
+                if conn is None or conn.closed:
+                    conn = self._connect()
+                with conn.cursor() as cur:
+                    cur.execute(
+                        'UPDATE "Job" SET "updatedAt" = %s WHERE id = %s AND status = %s',
+                        (_now(), self.job_id, "RUNNING"),
+                    )
+                conn.commit()
+            except Exception as e:  # keep beating; the reaper only acts after STALE_AFTER
+                print(f"Job {self.job_id} heartbeat failed: {e}", flush=True)
+                with contextlib.suppress(Exception):
+                    if conn is not None:
+                        conn.close()
+                conn = None
+        if conn is not None:
+            with contextlib.suppress(Exception):
+                conn.close()
+
+
+def _run_job(conn, job_type: str, payload: dict) -> dict:
+    if job_type == "ingest_arf":
+        source = payload.get("file_path", "https://raw.githubusercontent.com/lockfale/OSINT-Framework/master/public/arf.json")
+        if not (source.startswith("http://") or source.startswith("https://")):
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            source = os.path.abspath(os.path.join(script_dir, source))
+        run_etl(source)
+        return {"status": "success", "message": f"{source} ingested successfully"}
+
+    if job_type == "run_adapter":
+        from meraglym.osint.registry import registry
+        from meraglym.intelligence.resolution import EntityResolutionEngine
+        import asyncio
+
+        adapter_id = payload.get("adapter_identifier")
+        if not adapter_id:
+            raise ValueError("run_adapter job requires 'adapter_identifier' in payload.")
+
+        adapter = registry.get_adapter(adapter_id)
+        started = time.monotonic()
+        observations = asyncio.run(asyncio.wait_for(adapter.execute(payload), ADAPTER_TIMEOUT))
+        truncated = len(observations) > MAX_OBSERVATIONS
+        observations = observations[:MAX_OBSERVATIONS]
+
+        resolution_engine = EntityResolutionEngine(conn)
+        resolved_observations = []
+
+        for obs in observations:
+            if not obs.get("entity_value"):
+                continue
+            entity_id = resolution_engine.insert_or_resolve(
+                entity_type=obs["entity_type"],
+                value=str(obs["entity_value"]),
+                metadata=obs.get("metadata"),
+                confidence=obs.get("confidence", 1.0),
+                reliability=obs.get("reliability", 1.0),
+                aliases=(obs.get("metadata") or {}).get("aliases", [])
+            )
+            obs["resolved_entity_id"] = entity_id
+            resolved_observations.append(obs)
+
+        return {
+            "status": "success",
+            "adapter": adapter_id,
+            "count": len(resolved_observations),
+            "truncated": truncated,
+            "duration_seconds": round(time.monotonic() - started, 1),
+            "observations": resolved_observations,
+        }
+
+    raise ValueError(f"Unknown job type: {job_type}")
+
+
+def process_job(
+    conn,
+    job_id: int,
+    job_type: str,
+    payload: dict,
+    retry_count: int,
+    max_retries: int,
+    heartbeat_connect: Optional[Callable[[], "psycopg.Connection"]] = None,
+):
+    """Run one claimed job and record its outcome.
+
+    ``heartbeat_connect`` opens the connection used by the job's heartbeat;
+    without it no heartbeat runs (tests, one-off runs).
+    """
     print(f"Processing job {job_id} of type {job_type} (Attempt {retry_count + 1}/{max_retries + 1})", flush=True)
     try:
         # Mark as running
@@ -40,55 +164,9 @@ def process_job(conn, job_id: int, job_type: str, payload: dict, retry_count: in
             ''', (_now(), _now(), job_id))
         conn.commit()
 
-        if job_type == "ingest_arf":
-            source = payload.get("file_path", "https://raw.githubusercontent.com/lockfale/OSINT-Framework/master/public/arf.json")
-            if not (source.startswith("http://") or source.startswith("https://")):
-                script_dir = os.path.dirname(os.path.abspath(__file__))
-                source = os.path.abspath(os.path.join(script_dir, source))
-            run_etl(source)
-            result = {"status": "success", "message": f"{source} ingested successfully"}
-        elif job_type == "run_adapter":
-            from meraglym.osint.registry import registry
-            from meraglym.intelligence.resolution import EntityResolutionEngine
-            import asyncio
-
-            adapter_id = payload.get("adapter_identifier")
-            if not adapter_id:
-                raise ValueError("run_adapter job requires 'adapter_identifier' in payload.")
-
-            adapter = registry.get_adapter(adapter_id)
-            started = time.monotonic()
-            observations = asyncio.run(asyncio.wait_for(adapter.execute(payload), ADAPTER_TIMEOUT))
-            truncated = len(observations) > MAX_OBSERVATIONS
-            observations = observations[:MAX_OBSERVATIONS]
-
-            resolution_engine = EntityResolutionEngine(conn)
-            resolved_observations = []
-
-            for obs in observations:
-                if not obs.get("entity_value"):
-                    continue
-                entity_id = resolution_engine.insert_or_resolve(
-                    entity_type=obs["entity_type"],
-                    value=str(obs["entity_value"]),
-                    metadata=obs.get("metadata"),
-                    confidence=obs.get("confidence", 1.0),
-                    reliability=obs.get("reliability", 1.0),
-                    aliases=(obs.get("metadata") or {}).get("aliases", [])
-                )
-                obs["resolved_entity_id"] = entity_id
-                resolved_observations.append(obs)
-
-            result = {
-                "status": "success",
-                "adapter": adapter_id,
-                "count": len(resolved_observations),
-                "truncated": truncated,
-                "duration_seconds": round(time.monotonic() - started, 1),
-                "observations": resolved_observations,
-            }
-        else:
-            raise ValueError(f"Unknown job type: {job_type}")
+        heartbeat = _Heartbeat(job_id, heartbeat_connect) if heartbeat_connect else contextlib.nullcontext()
+        with heartbeat:
+            result = _run_job(conn, job_type, payload)
 
         # Mark as completed
         with conn.cursor() as cur:
@@ -121,7 +199,34 @@ def process_job(conn, job_id: int, job_type: str, payload: dict, retry_count: in
         conn.commit()
 
 
-def claim_and_process(conn) -> bool:
+def reap_stale_jobs(conn, stale_after: Optional[float] = None) -> int:
+    """Requeue RUNNING jobs whose worker stopped heartbeating.
+
+    A lost run counts as an attempt: the job goes to RETRY while retries remain
+    and to FAILED after that, so a job that kills its worker every time cannot
+    loop forever. Returns the number of jobs reaped.
+    """
+    stale_after = STALE_AFTER if stale_after is None else stale_after
+    now = _now()
+    with conn.cursor() as cur:
+        cur.execute('''
+            UPDATE "Job"
+            SET status = CASE WHEN "retryCount" < "maxRetries" THEN 'RETRY' ELSE 'FAILED' END,
+                error = %s,
+                "retryCount" = "retryCount" + 1,
+                "updatedAt" = %s
+            WHERE status = 'RUNNING'
+              AND "updatedAt" < %s
+            RETURNING id, status
+        ''', (WORKER_LOST_ERROR, now, now - timedelta(seconds=stale_after)))
+        reaped = cur.fetchall()
+    conn.commit()
+    for job_id, status in reaped:
+        print(f"Job {job_id} was RUNNING with no heartbeat for over {int(stale_after)}s; marked {status}.", flush=True)
+    return len(reaped)
+
+
+def claim_and_process(conn, heartbeat_connect: Optional[Callable[[], "psycopg.Connection"]] = None) -> bool:
     """Claim the oldest runnable job (if any) and process it. Returns True if a job ran."""
     with conn.cursor() as cur:
         # Select the oldest pending or retry job
@@ -144,21 +249,31 @@ def claim_and_process(conn) -> bool:
         payload = json.loads(payload)
     elif payload is None:
         payload = {}
-    process_job(conn, job_id, job_type, payload, retry_count, max_retries)
+    process_job(conn, job_id, job_type, payload, retry_count, max_retries, heartbeat_connect=heartbeat_connect)
     return True
 
 
 def poll_jobs():
     print("Starting ETL job worker...", flush=True)
+    if STALE_AFTER < 3 * HEARTBEAT_INTERVAL:
+        print(
+            f"Warning: WORKER_STALE_AFTER ({STALE_AFTER}s) is under 3x WORKER_HEARTBEAT_INTERVAL "
+            f"({HEARTBEAT_INTERVAL}s); live jobs may be reaped as lost.",
+            flush=True,
+        )
     conn = None
     backoff = 5
+    last_reap = float("-inf")
     while True:
         try:
             if conn is None or conn.closed:
                 conn = connect()
                 print("Database connection established.", flush=True)
                 backoff = 5
-            if claim_and_process(conn):
+            if time.monotonic() - last_reap >= REAP_INTERVAL:
+                reap_stale_jobs(conn)
+                last_reap = time.monotonic()
+            if claim_and_process(conn, heartbeat_connect=connect):
                 continue  # immediately look for the next job
         except (psycopg.OperationalError, psycopg.InterfaceError) as e:
             print(f"Database connection lost: {e}; reconnecting in {backoff}s", flush=True)
