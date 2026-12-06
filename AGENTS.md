@@ -7,3 +7,33 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+# MERAGLYM: project notes for coding agents
+
+There are no LLM calls in this codebase. It is a job queue: `POST /api/jobs`
+(`src/app/api/jobs/route.ts`, validation in `src/lib/jobAdapters.ts`) inserts a
+row in the `Job` table, and the Python worker (`python/meraglym/etl/worker.py`)
+claims it, runs one OSINT adapter from `python/meraglym/osint/` and stores the
+results in `Entity` and `Job.result`.
+
+- **What is true is the code and the tests.** `docs/archive/` holds reports an
+  earlier autonomous agent wrote about its own work; several of their claims
+  are false. Do not cite them as the current state.
+- **Adapter list lives in two places.** `ALL_ADAPTER_IDENTIFIERS` in
+  `python/meraglym/osint/__init__.py` and `JOB_ADAPTERS` in
+  `src/lib/jobAdapters.ts` must match; nothing checks this automatically.
+- **Entities are unique on `(type, value)`.** `EntityResolutionEngine.insert_or_resolve`
+  upserts on that key. An adapter that emits an ambiguous type such as `Person`
+  must put a record-unique part in `value` (see `mvd.py`, which appends the card
+  path), or two different people with the same name become one entity.
+- **Lost jobs are reaped.** A RUNNING job heartbeats while its worker is alive;
+  without a heartbeat for `WORKER_STALE_AFTER` seconds it returns to `RETRY` or
+  `FAILED` (`reap_stale_jobs`). Settings are in `python/README.md`.
+- **Tests.** Web: `npm run lint && npm test`. Python: `cd python && uv run pytest`;
+  set `TEST_DATABASE_URL` to a disposable PostgreSQL to also run
+  `tests/test_pg_integration.py` (CI does).
+- **Personal data.** Job payloads, results and entities can contain personal
+  data. Do not commit tool outputs or reports about real people, and do not
+  paste them into issues or PRs.
+- `staging_archives/` holds third-party tool sources for reference; it is not
+  MERAGLYM code.
