@@ -52,3 +52,9 @@ next-env.d.ts
 /.open-next/
 /.wrangler/
 .dev.vars*
+
+# third-party OSINT tool sources and tool outputs (may contain personal data);
+# keep them outside the repository
+/staging_archives/
+/python/reports/
+/python/*_out.txt

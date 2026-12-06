@@ -62,6 +62,9 @@ export const dictionaries = {
       queued: "Queued job",
       requires: "Needs:",
       results: "RESULTS:",
+      outOf: "OF",
+      dropped: "DROPPED (NO VALUE):",
+      truncated: "[cut to the first WORKER_MAX_OBSERVATIONS results; the adapter found more]",
       show: "SHOW RESULTS",
       hide: "HIDE",
       redacted: "[details hidden — enter the admin token to see targets and results]"
@@ -126,6 +129,9 @@ export const dictionaries = {
       queued: "Задача поставлена",
       requires: "Нужно:",
       results: "РЕЗУЛЬТАТОВ:",
+      outOf: "ИЗ",
+      dropped: "ОТБРОШЕНО (БЕЗ ЗНАЧЕНИЯ):",
+      truncated: "[показаны только первые WORKER_MAX_OBSERVATIONS результатов; адаптер нашёл больше]",
       show: "ПОКАЗАТЬ РЕЗУЛЬТАТЫ",
       hide: "СКРЫТЬ",
       redacted: "[детали скрыты — введите токен администратора, чтобы видеть цели и результаты]"

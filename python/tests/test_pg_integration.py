@@ -48,6 +48,27 @@ CREATE TABLE "Entity" (
     "updatedAt" TIMESTAMP(3) NOT NULL
 );
 CREATE UNIQUE INDEX "Entity_type_value_key" ON "Entity"(type, value);
+CREATE TYPE "Region" AS ENUM ('GLOBAL', 'NORTH_AMERICA', 'EUROPE', 'CIS', 'ASIA', 'LATIN_AMERICA', 'MIDDLE_EAST', 'AFRICA');
+CREATE TABLE "Source" (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    region "Region" NOT NULL DEFAULT 'GLOBAL',
+    description TEXT,
+    url TEXT,
+    "lastSuccess" TIMESTAMP(3),
+    "errorRate" DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL
+);
+CREATE UNIQUE INDEX "Source_name_key" ON "Source"(name);
+CREATE TABLE "Observation" (
+    id SERIAL PRIMARY KEY,
+    "entityId" INTEGER NOT NULL REFERENCES "Entity"(id) ON DELETE CASCADE,
+    "sourceId" INTEGER REFERENCES "Source"(id) ON DELETE SET NULL,
+    timestamp TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    payload JSONB NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 '''
 
 WANTED_HTML = """
@@ -216,3 +237,77 @@ def test_process_job_heartbeats_while_the_adapter_runs(db, monkeypatch):
     assert worker.claim_and_process(conn, heartbeat_connect=connect_fn) is True
     assert _job(conn, job_id)[0] == "COMPLETED"
     assert observed["after"] > observed["before"]
+
+
+# --- Provenance, atomic writes and result counts ---------------------------------------------
+
+class _ListAdapter:
+    region = "RU"
+
+    def __init__(self, observations):
+        self.observations = observations
+
+    async def execute(self, payload):
+        return [dict(o) for o in self.observations]
+
+
+def _run_fake_adapter(conn, monkeypatch, observations, identifier="fake_ru"):
+    from meraglym.osint.registry import registry
+
+    monkeypatch.setattr(registry, "get_adapter", lambda ident: _ListAdapter(observations))
+    job_id = _insert_job(conn, payload={"adapter_identifier": identifier})
+    assert worker.claim_and_process(conn) is True
+    return job_id
+
+
+def _rows(conn, sql, params=()):
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+    conn.commit()
+    return rows
+
+
+def test_completed_job_records_its_source_and_each_observation(db, monkeypatch):
+    conn, _ = db
+    job_id = _run_fake_adapter(conn, monkeypatch, [
+        {"entity_type": "Email", "entity_value": "a@example.com", "confidence": 0.9, "metadata": {"source": "t"}},
+        {"entity_type": "Email", "entity_value": "a@example.com", "confidence": 0.6},
+    ])
+    assert _job(conn, job_id)[0] == "COMPLETED"
+
+    assert _rows(conn, 'SELECT name, region::text FROM "Source"') == [("fake_ru", "CIS")]
+    observations = _rows(conn, 'SELECT o.payload, s.name FROM "Observation" o JOIN "Source" s ON s.id = o."sourceId"')
+    assert len(observations) == 2
+    assert all(payload["job_id"] == job_id and payload["adapter"] == "fake_ru" and name == "fake_ru"
+               for payload, name in observations)
+    assert sorted(payload["confidence"] for payload, _ in observations) == [0.6, 0.9]
+    # The entity keeps the highest confidence reported; reliability was never given, so it is "unknown" (0.5).
+    assert _rows(conn, 'SELECT confidence, reliability FROM "Entity"') == [(0.9, 0.5)]
+
+
+def test_failed_job_leaves_no_partial_entities(db, monkeypatch):
+    conn, _ = db
+    job_id = _run_fake_adapter(conn, monkeypatch, [
+        {"entity_type": "Email", "entity_value": "ok@example.com"},
+        {"entity_type": None, "entity_value": "breaks the NOT NULL type column"},
+    ])
+    status, retry_count, error, _, _ = _job(conn, job_id)
+    assert (status, retry_count) == ("RETRY", 1)
+    assert "Traceback" in error
+    for table in ("Entity", "Observation", "Source"):
+        assert _rows(conn, f'SELECT count(*) FROM "{table}"') == [(0,)], table
+
+
+def test_result_reports_total_truncation_and_dropped_rows(db, monkeypatch):
+    conn, _ = db
+    monkeypatch.setattr(worker, "MAX_OBSERVATIONS", 3)
+    job_id = _run_fake_adapter(conn, monkeypatch, [
+        {"entity_type": "Email", "entity_value": "a@example.com"},
+        {"entity_type": "Email", "entity_value": ""},
+        {"entity_type": "Email", "entity_value": "b@example.com"},
+        {"entity_type": "Email", "entity_value": "c@example.com"},
+    ])
+    result = _job(conn, job_id)[3]
+    assert (result["count"], result["total"], result["truncated"], result["dropped"]) == (2, 4, True, 1)
+    assert [o["entity_value"] for o in result["observations"]] == ["a@example.com", "b@example.com"]

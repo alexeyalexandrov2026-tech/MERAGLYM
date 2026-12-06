@@ -4,7 +4,13 @@ from datetime import datetime
 class CorrelationEngine:
     """
     Correlation engine inspired by SpiderFoot's post-processing correlation rules.
-    This runs after entities and observations are inserted to discover implicit relationships.
+    Meant to run after entities and observations are inserted to discover implicit relationships.
+
+    NOT WIRED: the worker does not call this. As written, each rule self-joins
+    the whole "Relationship" / "Observation" table on every run, and nothing
+    writes "Relationship" rows yet; the temporal rule would also link every
+    entity a single adapter run produced. Scope the rules to one job's
+    observations before calling it from the worker.
     """
     
     def __init__(self, db_conn):

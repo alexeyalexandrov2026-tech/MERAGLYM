@@ -40,11 +40,28 @@ function describeTarget(payload: unknown): string | null {
   return null;
 }
 
-function resultSummary(result: unknown): { count: number | null; observations: unknown[] } {
-  if (!result || typeof result !== "object") return { count: null, observations: [] };
-  const r = result as { count?: number; observations?: unknown[] };
+interface ResultSummary {
+  count: number | null;
+  /** How many results the adapter returned before any were cut or dropped (newer jobs only). */
+  total: number | null;
+  truncated: boolean;
+  dropped: number;
+  observations: unknown[];
+}
+
+function resultSummary(result: unknown): ResultSummary {
+  if (!result || typeof result !== "object") {
+    return { count: null, total: null, truncated: false, dropped: 0, observations: [] };
+  }
+  const r = result as { count?: number; total?: number; truncated?: boolean; dropped?: number; observations?: unknown[] };
   const observations = Array.isArray(r.observations) ? r.observations : [];
-  return { count: typeof r.count === "number" ? r.count : observations.length, observations };
+  return {
+    count: typeof r.count === "number" ? r.count : observations.length,
+    total: typeof r.total === "number" ? r.total : null,
+    truncated: r.truncated === true,
+    dropped: typeof r.dropped === "number" ? r.dropped : 0,
+    observations,
+  };
 }
 
 export default function JobsPanel() {
@@ -281,9 +298,21 @@ export default function JobsPanel() {
                   {job.startedAt && <div>{t("jobsPanel.started")} {new Date(job.startedAt).toLocaleString()}</div>}
                   {job.completedAt && <div>{t("jobsPanel.completed")} {new Date(job.completedAt).toLocaleString()}</div>}
                   {job.status === "COMPLETED" && summary.count !== null && (
-                    <div>{t("jobsPanel.results")} {summary.count}</div>
+                    <div>
+                      {t("jobsPanel.results")} {summary.count}
+                      {summary.total !== null && summary.total !== summary.count && ` ${t("jobsPanel.outOf")} ${summary.total}`}
+                    </div>
+                  )}
+                  {job.status === "COMPLETED" && summary.dropped > 0 && (
+                    <div>{t("jobsPanel.dropped")} {summary.dropped}</div>
                   )}
                 </div>
+
+                {job.status === "COMPLETED" && summary.truncated && (
+                  <div style={{ ...mono, marginTop: "8px", fontSize: "11px", color: "#e2b714" }}>
+                    {t("jobsPanel.truncated")}
+                  </div>
+                )}
 
                 {job.status === "COMPLETED" && summary.observations.length > 0 && (
                   <div style={{ marginTop: "10px" }}>
