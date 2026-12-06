@@ -12,6 +12,18 @@ from meraglym.osint._util import dependency_error, find_executable, run_tool, se
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{1,63}$")  # no leading "-" (argv option injection)
 
 
+def platform_key(url: Any, fallback: str) -> str:
+    """Platform part of an account entity: the profile URL's host without "www.".
+
+    Maigret and Social Analyzer name sites differently ("GitHub" vs
+    "github.com"); keying both on the host makes the same account one entity.
+    """
+    host = urlparse(url).hostname if isinstance(url, str) and url else None
+    if host:
+        return host[4:] if host.startswith("www.") else host
+    return str(fallback).strip().lower()
+
+
 class SocialMediaAdapter(BaseAdapter):
     """Username search across social networks: Maigret (primary) + Social Analyzer (secondary).
 
@@ -53,7 +65,7 @@ class SocialMediaAdapter(BaseAdapter):
                         obs.append({
                             "entity_type": "Account",
                             # one entity per platform (entities dedupe on type+value)
-                            "entity_value": f"{site}:{username}",
+                            "entity_value": f"{platform_key(info.get('url_user'), site)}:{username}",
                             "metadata": {
                                 "source": "maigret", "platform": site, "url": info.get("url_user"),
                                 "tags": status.get("tags"), "ids": status.get("ids") or {},
@@ -80,7 +92,7 @@ class SocialMediaAdapter(BaseAdapter):
                         continue
                     obs.append({
                         "entity_type": "Account",
-                        "entity_value": f"{urlparse(link).hostname or link}:{username}",
+                        "entity_value": f"{platform_key(link, link)}:{username}",
                         "metadata": {"source": "social-analyzer", "url": link, "title": site.get("title"),
                                      "country": site.get("country"), "rate": site.get("rate"),
                                      "note": "social-analyzer detections are heuristic; verify manually"},

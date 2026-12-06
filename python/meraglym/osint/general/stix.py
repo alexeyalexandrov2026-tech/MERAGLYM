@@ -14,9 +14,9 @@ class StixAdapter(BaseAdapter):
     async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
         stix_objects = payload.get("objects", [])
         if not isinstance(stix_objects, list):
-            raise ValueError("STIX adapter payload 'objects' must be a list.")
+            raise ValueError("INVALID_INPUT: STIX adapter payload 'objects' must be a list.")
         if not stix_objects:
-            raise ValueError("STIX adapter payload must contain 'objects' array.")
+            raise ValueError("INVALID_INPUT: STIX adapter payload must contain 'objects' array.")
 
         observations = []
         
