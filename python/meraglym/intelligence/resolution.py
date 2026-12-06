@@ -79,16 +79,25 @@ class EntityResolutionEngine:
         """
         Main entry point for adapters. Resolves the entity, and if missing, inserts it.
         Returns the canonical Entity ID.
+
+        The insert is an upsert on the (type, value) unique key, so a row that
+        appeared since the lookup (another worker, an earlier observation in the
+        same job, or an ambiguous type that skipped the lookup) returns its id
+        instead of failing the job. Adapters that emit ambiguous types such as
+        "Person" must therefore put a record-unique part in ``value`` (e.g. the
+        source card URL): two people with the same name then stay two entities,
+        while the same source record maps to the same entity every time.
         """
         entity_id, resolved = self.resolve_entity(entity_type, value, aliases)
         if resolved and entity_id:
             return entity_id
-            
+
         # Not found, insert new canonical entity
         with self.conn.cursor() as cur:
             cur.execute('''
                 INSERT INTO "Entity" (type, value, metadata, confidence, reliability, aliases, "createdAt", "updatedAt")
                 VALUES (%s, %s, %s, %s, %s, %s, NOW(), NOW())
+                ON CONFLICT (type, value) DO UPDATE SET "updatedAt" = NOW()
                 RETURNING id
             ''', (
                 entity_type, 
