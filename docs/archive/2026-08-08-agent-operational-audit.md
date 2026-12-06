@@ -1,3 +1,10 @@
+> **Historical, unverified.** An autonomous coding agent wrote this report on
+> 2026-08-08 about its own work. It is kept for history only and does not
+> describe the current system: several claims contradict the code (for example
+> "decoupled from arbitrary subprocesses", a working Correlation Engine, and
+> EagleEye / OpenALPR / TimeMap / OSINTBuddy integrations that do not exist in
+> `python/meraglym/`). Check the code and tests, not this file.
+
 # MERAGLYM Operational Audit Report
 
 ## 1. Executive Summary

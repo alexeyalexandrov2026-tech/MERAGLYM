@@ -33,9 +33,27 @@ uv run python -m meraglym.etl.worker
 # Run the test suite
 uv run pytest
 
+# Also run the PostgreSQL-backed worker tests (uses throwaway schemas in that database)
+TEST_DATABASE_URL="postgresql://user:pass@localhost:5432/scratch_db" uv run pytest
+
 # Run the adapter end-to-end smoke test
 uv run python e2e_test.py
 ```
+
+### Worker settings
+
+| Env var | Default | Meaning |
+| :--- | :--- | :--- |
+| `WORKER_POLL_INTERVAL` | `2` | Seconds between polls when the queue is empty. |
+| `WORKER_ADAPTER_TIMEOUT` | `1200` | Seconds an adapter run may take before it is cancelled. |
+| `WORKER_MAX_OBSERVATIONS` | `500` | Observations kept per job; the rest are dropped and `truncated` is set. |
+| `WORKER_HEARTBEAT_INTERVAL` | `30` | Seconds between heartbeats that refresh a RUNNING job's `updatedAt`. |
+| `WORKER_STALE_AFTER` | `300` | A RUNNING job with no heartbeat for this long is treated as lost: it goes back to `RETRY` (counted as an attempt) or to `FAILED` once retries are used up, with a `WORKER_LOST:` error. Keep it well above the heartbeat interval. |
+| `WORKER_REAP_INTERVAL` | `30` | Seconds between checks for lost RUNNING jobs. |
+
+When upgrading, restart every worker at once: a worker without heartbeats
+running a job longer than `WORKER_STALE_AFTER` would have that job reaped by an
+upgraded worker and run twice.
 
 ## Adapter configuration
 
