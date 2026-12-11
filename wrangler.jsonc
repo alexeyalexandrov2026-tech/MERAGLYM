@@ -11,6 +11,14 @@
   // bindings and secrets, so its URL would serve unreviewed branch code against
   // the production database. Builds of other branches still run and upload.
   "preview_urls": false,
+  // Public addresses: the custom domain below (Cloudflare creates its DNS
+  // record and certificate on deploy; gorgona-one.com is a zone on this
+  // account) and the original workers.dev URL. workers_dev must stay set:
+  // with routes present, wrangler would otherwise switch workers.dev off.
+  "routes": [
+    { "pattern": "meraglym.gorgona-one.com", "custom_domain": true }
+  ],
+  "workers_dev": true,
   // `wrangler deploy` (the default Workers Builds deploy command) runs this
   // first, so a plain deploy always ships a fresh OpenNext build.
   "build": {
