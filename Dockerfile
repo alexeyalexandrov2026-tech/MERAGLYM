@@ -1,6 +1,6 @@
 # Web image (PostgreSQL). Next.js 16 requires Node >= 20.9 and Prisma 7
 # requires ^20.19 || ^22.12, so use Node 22.
-FROM node:22-alpine AS base
+FROM node:25-alpine AS base
 
 # Install dependencies only when needed
 FROM base AS deps
