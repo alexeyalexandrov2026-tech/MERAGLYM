@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import type { Node } from "@prisma/client";
 import { useI18n } from "@/lib/i18nContext";
+import { isWebUrl } from "@/lib/url";
 
 export default function SearchPanel() {
   const { t } = useI18n();
@@ -103,7 +104,7 @@ export default function SearchPanel() {
                   </div>
                 )}
                 
-                {node.url && (
+                {isWebUrl(node.url) && (
                   <a
                     href={node.url}
                     target="_blank"
