@@ -1,0 +1,102 @@
+name: Windows install command
+
+# Runs the one-line PowerShell install from the README on a clean Windows
+# runner, against the latest published release: download, SHA-256 checks,
+# install, start, search, uninstall. Both Windows PowerShell 5.1 (what most
+# users have) and PowerShell 7.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "scripts/install-windows.ps1"
+      - ".github/workflows/install-script.yml"
+  push:
+    branches: [ "main" ]
+    paths:
+      - "scripts/install-windows.ps1"
+      - ".github/workflows/install-script.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    env:
+      # The script at this commit, fetched the way the README command fetches it.
+      SCRIPT_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/scripts/install-windows.ps1
+    steps:
+      - name: Run the README install command
+        run: |
+          Write-Host "PowerShell $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
+          irm $env:SCRIPT_URL | iex
+
+      - name: Check the installed app
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\meraglym-open-intelligence\MERAGLYM.exe'
+          if (-not (Test-Path $app)) { throw "MERAGLYM.exe not installed" }
+          $startMenu = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter "MERAGLYM*.lnk" -ErrorAction SilentlyContinue
+          $desktop = Get-ChildItem ([Environment]::GetFolderPath("Desktop")) -Filter "MERAGLYM*.lnk" -ErrorAction SilentlyContinue
+          if (-not $startMenu -or -not $desktop) { throw "Shortcuts missing" }
+          # The script starts the app: it must still be running and have seeded its database.
+          Start-Sleep -Seconds 40
+          if (-not (Get-Process -Name MERAGLYM -ErrorAction SilentlyContinue)) { throw "MERAGLYM is not running after install" }
+          $db = Get-ChildItem $env:APPDATA -Recurse -Filter meraglym.db -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $db) { throw "MERAGLYM did not create its database" }
+          Write-Host "Running; database $($db.FullName) ($([math]::Round($db.Length / 1KB)) KB)"
+          Get-Process -Name MERAGLYM -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+
+      - name: Search in the installed app
+        run: |
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\meraglym-open-intelligence'
+          $app = Join-Path $root 'MERAGLYM.exe'
+          $standalone = Join-Path $root 'resources\app\.next\standalone'
+          $db = Join-Path $env:RUNNER_TEMP 'installed-smoke.db'
+          Copy-Item (Join-Path $root 'resources\app.db') $db -Force
+          $env:ELECTRON_RUN_AS_NODE = '1'; $env:NODE_ENV = 'production'
+          $env:MERAGLYM_DB_MODE = 'local'; $env:MERAGLYM_SQLITE_PATH = $db
+          $env:PORT = '3997'; $env:HOSTNAME = '127.0.0.1'
+          $srv = Start-Process -FilePath $app -ArgumentList "`"$standalone\server.js`"" -WorkingDirectory $standalone -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest 'http://127.0.0.1:3997/' -UseBasicParsing -TimeoutSec 5 | Out-Null; $ready = $true; break } catch { Start-Sleep -Seconds 1 } }
+            if (-not $ready) { throw 'Installed server did not start' }
+            $apps = @(Invoke-RestMethod 'http://127.0.0.1:3997/api/search?q=dating%20apps' | ForEach-Object { $_ })
+            Write-Host "search 'dating apps': $($apps.Count) results: $(($apps | ForEach-Object name) -join ', ')"
+            if ($apps.Count -lt 5 -or -not ($apps.name -contains 'Tinder (R)')) { throw "'dating apps' did not return the dating apps" }
+          } finally {
+            Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Run the command again (update in place)
+        run: |
+          # A second run must replace the installed copy without errors.
+          & ([scriptblock]::Create((irm $env:SCRIPT_URL))) -NoLaunch
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\meraglym-open-intelligence\MERAGLYM.exe'))) { throw 'MERAGLYM.exe missing after reinstall' }
+
+      - name: A missing release fails without installing anything new
+        run: |
+          $failed = $false
+          try { & ([scriptblock]::Create((irm $env:SCRIPT_URL))) -Version v0.0.0-missing -NoLaunch } catch { $failed = $true; Write-Host "Failed as expected: $($_.Exception.Message)" }
+          if (-not $failed) { throw 'The script did not fail for a missing release' }
+
+      - name: Uninstall
+        run: |
+          Get-Process -Name MERAGLYM -ErrorAction SilentlyContinue | Stop-Process -Force
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\meraglym-open-intelligence'
+          $uninstaller = Get-ChildItem $root -Filter 'Uninstall*.exe' | Select-Object -First 1
+          if (-not $uninstaller) { throw 'Uninstaller not found' }
+          Start-Process $uninstaller.FullName -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path "$root\MERAGLYM.exe"); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path "$root\MERAGLYM.exe") { throw 'Uninstall did not remove MERAGLYM.exe' }
+          Write-Host 'Uninstalled cleanly.'
