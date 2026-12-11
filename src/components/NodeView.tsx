@@ -1,6 +1,7 @@
 import React from "react";
 import type { Node } from "@prisma/client";
 import { useI18n } from "@/lib/i18nContext";
+import { isWebUrl } from "@/lib/url";
 
 interface NodeViewProps {
   node: Node | null;
@@ -26,7 +27,7 @@ export default function NodeView({ node }: NodeViewProps) {
           </div>
           <h1 style={{ color: "var(--text-primary)", fontSize: "28px", letterSpacing: "1px" }}>{node.name}</h1>
         </div>
-        {node.url && (
+        {isWebUrl(node.url) && (
           <a
             href={node.url}
             target="_blank"
