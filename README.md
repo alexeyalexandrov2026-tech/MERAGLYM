@@ -9,6 +9,85 @@ by Prisma. It runs in two shapes from the same codebase:
   SQLite database, requiring no Docker, Node.js, Python, or PostgreSQL on the
   end user's machine.
 
+**Open the web app:** https://meraglym.gorgona-one.com (also
+https://meraglym.alexey-alexandrov2026.workers.dev)
+
+## Download for Windows
+
+Windows 10 or 11, 64-bit. The app installs for your user only (no administrator
+rights), works offline with its built-in OSINT database, and needs nothing else
+installed.
+
+### One command (PowerShell)
+
+Open PowerShell (Start menu → type `PowerShell` → Enter) and paste:
+
+```powershell
+irm https://raw.githubusercontent.com/alexeyalexandrov2026-tech/MERAGLYM/main/scripts/install-windows.ps1 | iex
+```
+
+It downloads the latest release from
+[GitHub Releases](https://github.com/alexeyalexandrov2026-tech/MERAGLYM/releases/latest),
+checks the SHA-256 of the archive and of the installer inside it, installs
+MERAGLYM and starts it. If a check fails it stops before installing anything.
+Run the same command again to update. The script is
+[`scripts/install-windows.ps1`](scripts/install-windows.ps1); read it before
+running it if you like. CI runs this exact command on a clean Windows machine
+(`.github/workflows/install-script.yml`).
+
+Options (same script):
+
+```powershell
+$s = [scriptblock]::Create((irm https://raw.githubusercontent.com/alexeyalexandrov2026-tech/MERAGLYM/main/scripts/install-windows.ps1))
+& $s -Version v0.1.3   # a specific release instead of the latest
+& $s -KeepFiles        # also save the archive in your Downloads folder, e.g. to pass on
+& $s -Interactive      # show the installer window instead of a silent install
+& $s -NoLaunch         # do not start MERAGLYM after installing
+```
+
+### Manual download
+
+1. Download `MERAGLYM-<version>-windows-x64.zip` from the
+   [latest release](https://github.com/alexeyalexandrov2026-tech/MERAGLYM/releases/latest).
+   The archive holds the installer, `SHA256SUMS.txt` and `INSTALL.txt`, so it can
+   be passed on as one file.
+2. Optional check, in PowerShell in the download folder:
+
+   ```powershell
+   Invoke-WebRequest https://github.com/alexeyalexandrov2026-tech/MERAGLYM/releases/latest/download/SHA256SUMS.txt -OutFile SHA256SUMS.txt -UseBasicParsing
+   Get-Content SHA256SUMS.txt
+   Get-FileHash .\MERAGLYM-*-windows-x64.zip -Algorithm SHA256
+   ```
+
+   The hash must equal the one listed for the `.zip`.
+3. Unzip it and run `MERAGLYM Setup <version>.exe`. If SmartScreen says
+   "Windows protected your PC", click **More info** → **Run anyway** (the
+   installer is not code-signed).
+
+Installed to `%LOCALAPPDATA%\Programs\meraglym-open-intelligence\`, user data in
+`%APPDATA%\meraglym-open-intelligence\`. Uninstall: Settings → Apps → Installed
+apps → MERAGLYM → Uninstall.
+
+### Установка на Windows (по-русски)
+
+Откройте PowerShell (меню «Пуск» → наберите `PowerShell` → Enter) и вставьте
+команду:
+
+```powershell
+irm https://raw.githubusercontent.com/alexeyalexandrov2026-tech/MERAGLYM/main/scripts/install-windows.ps1 | iex
+```
+
+Команда скачает последнюю версию, проверит SHA-256 архива и установщика,
+установит MERAGLYM для текущего пользователя (права администратора не нужны) и
+запустит программу. Ярлыки появятся на рабочем столе и в меню «Пуск». Повторный
+запуск команды обновляет программу.
+
+Без командной строки: скачайте архив `MERAGLYM-<версия>-windows-x64.zip` со
+[страницы последнего выпуска](https://github.com/alexeyalexandrov2026-tech/MERAGLYM/releases/latest),
+распакуйте и запустите `MERAGLYM Setup <версия>.exe`. Если Windows покажет
+«Система Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в
+любом случае». Удаление: Параметры → Приложения → MERAGLYM → Удалить.
+
 ## Web app (development)
 
 ```bash
@@ -37,9 +116,9 @@ npx prisma migrate dev --name <change>   # against a development database
 ```
 
 Deploy with `npx prisma migrate deploy`. A database that was created earlier
-with `prisma db push` (such as the production Supabase database) already has
-the tables: check that it matches, then record the baseline once, instead of
-running it:
+with `prisma db push` already has the tables: check that it matches, then
+record the baseline once, instead of running it (the production Supabase
+database already has this baseline, so `migrate deploy` works there):
 
 ```bash
 npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
@@ -104,6 +183,11 @@ it on every push to `main`: `wrangler deploy` runs the OpenNext build first
 (`build.command` in `wrangler.jsonc`). `DATABASE_URL` comes from the Worker's
 settings in the Cloudflare dashboard. `keep_vars` stops deploys from overwriting it.
 
+It serves https://meraglym.gorgona-one.com (a Custom Domain in `routes`;
+the deploy creates its DNS record and certificate) and
+https://meraglym.alexey-alexandrov2026.workers.dev (`workers_dev: true`, which
+must stay explicit because wrangler turns workers.dev off when routes exist).
+
 Version URLs are switched off (`preview_urls: false`). Builds of other branches
 upload a version of this Worker, and a version runs with the production
 database binding and secrets, so a public URL for it would run unreviewed code
@@ -153,9 +237,13 @@ The installer is written to `release/MERAGLYM Setup <version>.exe`.
 ### Build the installer via CI
 
 The `Desktop (Windows installer)` GitHub Actions workflow builds the `.exe` on a
-`windows-latest` runner. Trigger it manually (workflow_dispatch) or by pushing a
-`v*` tag; the installer is uploaded as a build artifact and attached to the
-release for tagged builds.
+`windows-latest` runner for every pull request that touches the app, then
+installs it from the archive on that runner, searches, starts the app and
+uninstalls it. To publish a release, run it manually (workflow_dispatch) with
+`release_tag` (e.g. `v0.1.4`, matching `version` in `package.json`) and the full
+`release_sha`: it tags that commit, attaches the installer, the install archive
+and `SHA256SUMS.txt`, then downloads the published files and checks their
+hashes. The one-command install above always takes the latest release.
 
 ## OSINT jobs (web UI + API)
 
@@ -190,4 +278,5 @@ the desktop build needs no Python runtime.
 | `prisma/schema.sqlite.prisma` | SQLite schema (desktop build) |
 | `electron/` | Electron main + preload |
 | `scripts/build-seeddb.ts` | Builds the bundled seed SQLite database |
+| `scripts/install-windows.ps1` | One-command Windows download, check and install |
 | `electron-builder.yml` | Windows packaging config |
