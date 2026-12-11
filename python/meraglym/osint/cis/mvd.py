@@ -1,5 +1,5 @@
 import re
-from typing import Any, Dict, List
+from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
 from meraglym.osint._util import require_str, ru_http_client, ru_service_error
@@ -8,7 +8,7 @@ from meraglym.osint._util import require_str, ru_http_client, ru_service_error
 _CARD_RE = re.compile(r'href="(/wanted/[^"]+)"[^>]*>\s*([^<]{3,120})</a>')
 
 
-def _name_tokens(text: str) -> List[str]:
+def _name_tokens(text: str) -> list[str]:
     """Lower-cased name words; "ё" folds to "е", hyphens and punctuation split words."""
     return re.sub(r"[^\w]+", " ", text.lower().replace("ё", "е")).split()
 
@@ -28,7 +28,7 @@ class MvdAdapter(BaseAdapter):
     region = "RU"
     version = "2.1.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         target = require_str(payload, what="surname or full name")
         parts = target.split()
         query_tokens = _name_tokens(target)

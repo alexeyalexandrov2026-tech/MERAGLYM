@@ -1,8 +1,9 @@
 import os
 from contextlib import contextmanager
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode, quote
-from dotenv import load_dotenv
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+
 import psycopg
+from dotenv import load_dotenv
 
 # Load .env from the project root
 load_dotenv(os.path.join(os.path.dirname(__file__), "../../../.env"))

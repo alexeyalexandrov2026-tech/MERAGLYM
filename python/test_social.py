@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from meraglym.osint.general.social import SocialMediaAdapter
 
+
 async def main():
     adapter = SocialMediaAdapter()
     print("Testing SocialMediaAdapter...")

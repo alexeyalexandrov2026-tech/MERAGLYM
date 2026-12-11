@@ -40,9 +40,13 @@ results in `Entity` and `Job.result`.
 - **Lost jobs are reaped.** A RUNNING job heartbeats while its worker is alive;
   without a heartbeat for `WORKER_STALE_AFTER` seconds it returns to `RETRY` or
   `FAILED` (`reap_stale_jobs`). Settings are in `python/README.md`.
-- **Tests.** Web: `npm run lint && npm test`. Python: `cd python && uv run pytest`;
+- **Tests.** Web: `npm run lint && npm test`. Python: `cd python && uv run ruff check . && uv run pytest`;
   set `TEST_DATABASE_URL` to a disposable PostgreSQL to also run
   `tests/test_pg_integration.py` (CI does).
+- **Schema changes need a migration.** Edit `prisma/schema.prisma`, then
+  `npx prisma migrate dev --name <change>`; CI applies `prisma/migrations` to an
+  empty database and fails if the result differs from the schema. Keep the
+  table DDL in `python/tests/test_pg_integration.py` in step.
 - **Personal data.** Job payloads, results and entities can contain personal
   data. Do not commit tool outputs or reports about real people, and do not
   paste them into issues or PRs.

@@ -1,12 +1,17 @@
-import json
 import os
 import re
 import tempfile
-from typing import Any, Dict, List
+from typing import Any
 from urllib.parse import urlparse
 
 from meraglym.osint import BaseAdapter, registry
-from meraglym.osint._util import dependency_error, run_tool, script_python, service_error
+from meraglym.osint._util import (
+    dependency_error,
+    read_json,
+    run_tool,
+    script_python,
+    service_error,
+)
 
 ONION_RE = re.compile(r"^[a-z2-7]{56}\.onion$")
 
@@ -21,7 +26,7 @@ class DarkWebAdapter(BaseAdapter):
     region = "GLOBAL"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         url = str(payload.get("value") or "").strip()
         if not url.startswith(("http://", "https://")):
             url = "http://" + url
@@ -49,8 +54,7 @@ class DarkWebAdapter(BaseAdapter):
             files = [os.path.join(r, f) for r, _, fs in os.walk(d) for f in fs if f.endswith(".json")]
             data = None
             if files:
-                with open(sorted(files, key=os.path.getmtime)[-1], encoding="utf-8") as f:
-                    data = json.load(f)
+                data = await read_json(max(files, key=os.path.getmtime))
         links = set()
 
         def walk(node):

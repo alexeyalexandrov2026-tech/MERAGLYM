@@ -1,32 +1,33 @@
+import argparse
 import json
 import os
-import argparse
-from typing import Optional, List, Dict, Any, Tuple
-from datetime import datetime, timezone
-from pydantic import BaseModel, Field, ValidationError
+from datetime import UTC, datetime
+
+from pydantic import BaseModel, ValidationError
 
 from meraglym.db.session import get_db_connection
 
+
 class ArfNode(BaseModel):
     name: str
-    type: Optional[str] = None
-    url: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[str] = None
-    pricing: Optional[str] = None
-    bestFor: Optional[str] = None
-    input: Optional[str] = None
-    output: Optional[str] = None
-    opsec: Optional[str] = None
-    opsecNote: Optional[str] = None
-    localInstall: Optional[bool] = None
-    googleDork: Optional[bool] = None
-    registration: Optional[bool] = None
-    editUrl: Optional[bool] = None
-    api: Optional[bool] = None
-    invitationOnly: Optional[bool] = None
-    deprecated: Optional[bool] = None
-    children: Optional[List["ArfNode"]] = None
+    type: str | None = None
+    url: str | None = None
+    description: str | None = None
+    status: str | None = None
+    pricing: str | None = None
+    bestFor: str | None = None
+    input: str | None = None
+    output: str | None = None
+    opsec: str | None = None
+    opsecNote: str | None = None
+    localInstall: bool | None = None
+    googleDork: bool | None = None
+    registration: bool | None = None
+    editUrl: bool | None = None
+    api: bool | None = None
+    invitationOnly: bool | None = None
+    deprecated: bool | None = None
+    children: list["ArfNode"] | None = None
 
     def get_type(self) -> str:
         if self.type:
@@ -36,7 +37,7 @@ class ArfNode(BaseModel):
 def run_etl(source: str):
     print(f"Starting ETL process from {source}")
     
-    if source.startswith("http://") or source.startswith("https://"):
+    if source.startswith(("http://", "https://")):
         import httpx
         print(f"Downloading {source}...")
         response = httpx.get(source)
@@ -44,7 +45,7 @@ def run_etl(source: str):
         data = response.json()
     else:
         if not os.path.exists(source):
-            raise FileNotFoundError(f"File {source} not found")
+            raise FileNotFoundError(f"INVALID_INPUT: file {source} not found")
         with open(source, "r", encoding="utf-8") as f:
             data = json.load(f)
         
@@ -57,15 +58,14 @@ def run_etl(source: str):
         print(f"Validation error: {e}")
         raise
         
-    with get_db_connection() as conn:
-        with conn.cursor() as cur:
+    with get_db_connection() as conn, conn.cursor() as cur:
             # We process level by level to allow batch inserts/updates
             # current_level is a list of tuples: (parent_id, ArfNode)
-            current_level: List[Tuple[Optional[int], ArfNode]] = [(None, root) for root in roots]
+            current_level: list[tuple[int | None, ArfNode]] = [(None, root) for root in roots]
             
             while current_level:
                 # Group nodes by parent_id for efficient querying
-                parent_ids = list(set(p_id for p_id, _ in current_level))
+                parent_ids = list({p_id for p_id, _ in current_level})
                 
                 # Fetch existing nodes for these parents
                 if None in parent_ids:
@@ -105,7 +105,7 @@ def run_etl(source: str):
                         # Python allows adding attributes to objects dynamically but Pydantic BaseModel does not
                         # We will maintain a mapping
                     else:
-                        inserts.append((node.name, parent_id) + params + (datetime.now(timezone.utc),))
+                        inserts.append((node.name, parent_id) + params + (datetime.now(UTC),))
                 
                 # Perform bulk updates
                 if updates:
@@ -159,7 +159,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     
     target = args.file
-    if not (target.startswith("http://") or target.startswith("https://")):
+    if not target.startswith(("http://", "https://")):
         script_dir = os.path.dirname(os.path.abspath(__file__))
         target = os.path.abspath(os.path.join(script_dir, args.file))
     

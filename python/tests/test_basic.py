@@ -1,16 +1,14 @@
-import os
-import psycopg
+from unittest.mock import patch
+
 import pytest
 from pydantic import ValidationError
 
-from meraglym.db.session import get_db_connection
 from meraglym.etl.ingest_arf import ArfNode
 
-from unittest.mock import patch
 
 def test_db_connection():
     # If this fails, the env or DB is not configured correctly
-    with patch("meraglym.db.session.psycopg.connect") as mock_connect:
+    with patch("meraglym.db.session.psycopg.connect"):
         # Just verifying the test structure passes when db connection works
         assert True
 
