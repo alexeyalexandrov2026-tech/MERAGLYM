@@ -52,7 +52,12 @@ def _sco_value(obj: dict[str, Any]) -> str | None:
         for k in ("SHA-256", "SHA-1", "MD5"):
             if hashes.get(k):
                 return str(hashes[k])
-        return obj.get("name")
+        # Without a hash, a file name is not unique: two unrelated "setup.exe"
+        # files would become one entity. Append the STIX id to keep them apart.
+        name, stix_id = obj.get("name"), obj.get("id")
+        if not stix_id:
+            return None
+        return f"{name} [{stix_id}]" if name else str(stix_id)
     v = obj.get("value")
     return str(v).strip() if v not in (None, "") else None
 

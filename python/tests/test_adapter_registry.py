@@ -228,3 +228,19 @@ def test_stix_maps_common_types_and_relationships():
     assert not any(o["entity_value"] is None for o in obs)
     apt = next(o for o in obs if o["entity_value"] == "APT28")
     assert apt["metadata"]["relationships"][0] == {"type": "uses", "target_type": "Malware", "target": "X-Agent"}
+
+
+def test_stix_files_without_a_hash_stay_distinct():
+    import asyncio
+
+    from meraglym.osint.general.stix import StixAdapter
+
+    objs = [
+        {"type": "file", "id": "file--1", "name": "setup.exe", "size": 100},
+        {"type": "file", "id": "file--2", "name": "setup.exe", "size": 200},
+        {"type": "file", "id": "file--3", "name": "setup.exe", "hashes": {"SHA-256": "ab" * 32}},
+        {"type": "file", "name": "orphan.exe"},
+    ]
+    obs = asyncio.run(StixAdapter().execute({"objects": objs}))
+    values = [o["entity_value"] for o in obs if o["entity_type"] == "File"]
+    assert values == ["setup.exe [file--1]", "setup.exe [file--2]", "ab" * 32]
