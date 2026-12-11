@@ -3,11 +3,17 @@ import json
 import os
 import re
 import tempfile
-from typing import Any, Dict, List
+from typing import Any
 from urllib.parse import urlparse
 
 from meraglym.osint import BaseAdapter, registry
-from meraglym.osint._util import dependency_error, find_executable, run_tool, service_error
+from meraglym.osint._util import (
+    dependency_error,
+    find_executable,
+    read_json,
+    run_tool,
+    service_error,
+)
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{1,63}$")  # no leading "-" (argv option injection)
 
@@ -20,7 +26,7 @@ def platform_key(url: Any, fallback: str) -> str:
     """
     host = urlparse(url).hostname if isinstance(url, str) and url else None
     if host:
-        return host[4:] if host.startswith("www.") else host
+        return host.removeprefix("www.")
     return str(fallback).strip().lower()
 
 
@@ -33,7 +39,7 @@ class SocialMediaAdapter(BaseAdapter):
     region = "GLOBAL"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         username = str(payload.get("value") or "").strip().lstrip("@")
         if not USERNAME_RE.match(username):
             raise ValueError("INVALID_INPUT: social_recon requires a username (letters, digits, _ . -).")
@@ -43,7 +49,7 @@ class SocialMediaAdapter(BaseAdapter):
         sa = find_executable("social-analyzer", "SOCIAL_ANALYZER_PATH")
         if not maigret and not sa:
             raise dependency_error("neither maigret nor social-analyzer is installed.")
-        obs: List[Dict[str, Any]] = []
+        obs: list[dict[str, Any]] = []
         errors = []
         attempted = 0
         if maigret and "maigret" in engines:
@@ -56,8 +62,7 @@ class SocialMediaAdapter(BaseAdapter):
                 )
                 files = glob.glob(os.path.join(d, "*.json"))
                 if files:
-                    with open(files[0], encoding="utf-8") as f:
-                        data = json.load(f)
+                    data = await read_json(files[0])
                     for site, info in data.items():
                         status = (info.get("status") or {}) if isinstance(info, dict) else {}
                         if status.get("status") != "Claimed":

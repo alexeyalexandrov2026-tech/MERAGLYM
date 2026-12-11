@@ -1,7 +1,10 @@
+# Import order matters: the adapter modules under .cis and .general import
+# `registry` from this package, so it must be bound before they load.
+# ruff: noqa: I001
 from .registry import registry, AdapterRegistry
 from .base import BaseAdapter
-from .cis import *  # noqa: F401,F403  (importing registers the adapters)
-from .general import *  # noqa: F401,F403
+from .cis import *
+from .general import *
 
 ALL_ADAPTER_IDENTIFIERS = (
     # CIS / Russian registries
@@ -13,4 +16,4 @@ ALL_ADAPTER_IDENTIFIERS = (
     "spiderfoot_meta", "opencti_connector",
 )
 
-__all__ = ["registry", "AdapterRegistry", "BaseAdapter", "ALL_ADAPTER_IDENTIFIERS"]
+__all__ = ["ALL_ADAPTER_IDENTIFIERS", "AdapterRegistry", "BaseAdapter", "registry"]

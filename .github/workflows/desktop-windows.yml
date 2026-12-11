@@ -35,8 +35,8 @@ jobs:
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 45
-    # "Attach installer to release" creates the GitHub release on v* tags;
-    # the default GITHUB_TOKEN is read-only for repository contents.
+    # "Attach installer to release" creates the GitHub release on v* tags and
+    # dispatched release runs; the default GITHUB_TOKEN is read-only for contents.
     permissions:
       contents: write
     steps:
@@ -197,7 +197,7 @@ jobs:
             It works offline with its built-in OSINT database.
 
           WHERE THINGS GO
-            Program: a MERAGLYM folder under %LOCALAPPDATA%\Programs\
+            Program: %LOCALAPPDATA%\Programs\meraglym-open-intelligence\
             Data:    %APPDATA%\meraglym-open-intelligence\meraglym.db
 
           VERIFY THE DOWNLOAD (optional, PowerShell)
@@ -302,17 +302,26 @@ jobs:
 
       - name: Attach installer to release
         # On a pushed v* tag, or on a dispatched release run, which creates the
-        # tag at release_sha together with the release.
+        # tag at release_sha together with the release. Uses the GitHub CLI that
+        # ships on the runner, so the contents:write token is not handed to a
+        # third-party action.
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.release_tag || github.ref_name }}
-          target_commitish: ${{ inputs.release_sha || github.sha }}
-          fail_on_unmatched_files: true
-          files: |
-            release/*.exe
-            release/*.zip
-            release/SHA256SUMS.txt
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+          TARGET: ${{ inputs.release_sha || github.sha }}
+        run: |
+          $files = @(Get-ChildItem release\*.exe, release\*.zip, release\SHA256SUMS.txt)
+          if ($files.Count -ne 3) { throw "Expected the installer, the archive and SHA256SUMS.txt, found: $($files.Name -join ', ')" }
+          $tags = @(gh api "repos/$env:GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name')
+          if ($LASTEXITCODE -ne 0) { throw "Listing releases failed" }
+          if ($tags -contains $env:TAG) {
+            gh release upload $env:TAG $files.FullName --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $env:TAG $files.FullName --repo $env:GITHUB_REPOSITORY --target $env:TARGET --title $env:TAG --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Publishing the release failed" }
 
       - name: Verify published release assets
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag

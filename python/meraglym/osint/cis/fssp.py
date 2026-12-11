@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
 from meraglym.osint._util import require_inn
@@ -11,7 +11,7 @@ class FsspAdapter(BaseAdapter):
     region = "RU"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         inn = require_inn(payload)
         import_client("fssp", "FsspClient")
         items = await call("is-go.fssp.gov.ru", "fssp", "FsspClient", "search_proceedings_by_inn", inn)

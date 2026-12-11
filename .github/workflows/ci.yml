@@ -72,6 +72,114 @@ jobs:
       - name: Build image
         run: docker build -t meraglym-web:ci .
 
+  migrations:
+    name: Database migrations - apply & check
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: meraglym
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/meraglym?schema=meraglym
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+      - name: Apply migrations to an empty database
+        run: npx prisma migrate deploy
+
+      # Fails when prisma/schema.prisma changed without a matching migration
+      # (create one with `npx prisma migrate dev --name <change>`).
+      - name: Migrations match prisma/schema.prisma
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
+  compose:
+    name: Docker Compose stack - smoke test
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ci${{ github.run_id }}
+      JOBS_ADMIN_TOKEN: ci-admin-token-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start db, migrate, web and worker
+        run: docker compose up -d --build
+
+      - name: Web app answers, tree loads, search works
+        run: |
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3000/ && break; sleep 2; done
+          curl -fsS -o /dev/null http://127.0.0.1:3000/
+          curl -fsS -X POST -H "x-admin-token: $JOBS_ADMIN_TOKEN" http://127.0.0.1:3000/api/refresh
+          echo
+          names=$(curl -fsS "http://127.0.0.1:3000/api/search?q=dating%20apps" | jq -r '.[].name')
+          echo "$names"
+          echo "$names" | grep -qx 'Tinder (R)'
+
+      - name: Worker runs a queued job
+        run: |
+          id=$(curl -fsS -X POST -H "x-admin-token: $JOBS_ADMIN_TOKEN" -H 'content-type: application/json' \
+            -d '{"adapter":"holehe_recon","target":"someone@example.com"}' http://127.0.0.1:3000/api/jobs | jq -r .id)
+          echo "job $id"
+          for i in $(seq 1 60); do
+            job=$(curl -fsS -H "x-admin-token: $JOBS_ADMIN_TOKEN" http://127.0.0.1:3000/api/jobs | jq -c ".[] | select(.id == $id)")
+            status=$(echo "$job" | jq -r .status)
+            [ "$status" = PENDING ] || [ "$status" = RUNNING ] || break
+            sleep 2
+          done
+          echo "$job" | jq '{id, status, error}'
+          # holehe is not installed in the image, so the worker must fail the job
+          # at once with a classified error rather than leave it queued.
+          [ "$status" = FAILED ]
+          echo "$job" | jq -e '.error | startswith("EXTERNAL_DEPENDENCY_UNAVAILABLE")'
+
+      - name: Service logs
+        if: always()
+        run: docker compose logs --no-color --tail 100
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Packages that ship in the web app, the Worker and the desktop app.
+      - name: npm audit (production dependencies)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: pip-audit (Python worker dependencies)
+        working-directory: python
+        run: |
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+
   python:
     name: Python (intelligence layer) - tests
     runs-on: ubuntu-latest
@@ -103,6 +211,9 @@ jobs:
 
       - name: Sync dependencies
         run: uv sync --frozen
+
+      - name: Lint
+        run: uv run ruff check .
 
       - name: Run tests
         run: uv run pytest -q

@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
 
@@ -31,7 +31,7 @@ SCO_TYPES = {
 SKIP_TYPES = {"relationship", "sighting", "marking-definition", "bundle", "extension-definition", "language-content"}
 
 
-def _sdo_value(obj: Dict[str, Any]) -> Optional[str]:
+def _sdo_value(obj: dict[str, Any]) -> str | None:
     name = obj.get("name")
     if isinstance(name, str) and name.strip():
         return name.strip()
@@ -44,7 +44,7 @@ def _sdo_value(obj: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _sco_value(obj: Dict[str, Any]) -> Optional[str]:
+def _sco_value(obj: dict[str, Any]) -> str | None:
     if obj.get("type") == "autonomous-system" and obj.get("number") is not None:
         return f"AS{obj['number']}"
     if obj.get("type") == "file":
@@ -69,16 +69,16 @@ class StixAdapter(BaseAdapter):
     region = "GLOBAL"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         stix_objects = payload.get("objects", [])
         if not isinstance(stix_objects, list):
-            raise ValueError("INVALID_INPUT: STIX payload 'objects' must be a list.")
+            raise ValueError("INVALID_INPUT: STIX payload 'objects' must be a list.")  # noqa: TRY004 (callers expect ValueError)
         if not stix_objects:
             raise ValueError("INVALID_INPUT: STIX payload must contain a non-empty 'objects' array.")
 
-        by_id: Dict[str, Tuple[str, str]] = {}
-        observations: List[Dict[str, Any]] = []
-        skipped: Dict[str, int] = {}
+        by_id: dict[str, tuple[str, str]] = {}
+        observations: list[dict[str, Any]] = []
+        skipped: dict[str, int] = {}
         relationships = []
 
         for obj in stix_objects:
@@ -103,7 +103,7 @@ class StixAdapter(BaseAdapter):
             if not value:
                 skipped[f"{stype}:no-value"] = skipped.get(f"{stype}:no-value", 0) + 1
                 continue
-            meta: Dict[str, Any] = {"stix_id": obj.get("id"), "stix_type": stype}
+            meta: dict[str, Any] = {"stix_id": obj.get("id"), "stix_type": stype}
             for key in ("description", "aliases", "labels", "pattern", "valid_from", "first_seen",
                         "last_seen", "malware_types", "tool_types", "threat_actor_types", "kill_chain_phases"):
                 if obj.get(key) not in (None, "", []):

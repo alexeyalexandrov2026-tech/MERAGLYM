@@ -1,26 +1,34 @@
 import ipaddress
-import json
 import os
 import tempfile
-from typing import Any, Dict, List
+from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
-from meraglym.osint._util import dependency_error, run_tool, script_python, service_error
+from meraglym.osint._util import (
+    dependency_error,
+    read_json,
+    run_tool,
+    script_python,
+    service_error,
+)
 
 
 class CameraAdapter(BaseAdapter):
     """IP camera discovery/fingerprinting (HTTP/RTSP/ONVIF) on a single IP or small CIDR,
     using CCTV-scanner `latest.py` (CCTVSCAN_PATH).
 
-    Safety: by default only private/loopback targets are allowed. Scanning public IPs
-    you do not own may violate the hosting provider's acceptable-use policy; enable it
-    explicitly with CAMERA_SCAN_ALLOW_PUBLIC=1.
+    Safety: by default only private-network targets (e.g. 192.168.0.0/16) are allowed.
+    Scanning public IPs you do not own may violate the hosting provider's acceptable-use
+    policy; enable it explicitly with CAMERA_SCAN_ALLOW_PUBLIC=1. The worker's own host
+    (loopback), link-local addresses such as the cloud metadata service 169.254.169.254,
+    and unspecified, multicast or reserved addresses are refused unless
+    CAMERA_SCAN_ALLOW_LOCAL=1.
     """
     identifier = "camera_recon"
     region = "GLOBAL"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(payload.get("value") or "").strip()
         try:
             net = ipaddress.ip_network(value, strict=False)
@@ -28,6 +36,13 @@ class CameraAdapter(BaseAdapter):
             raise ValueError("INVALID_INPUT: camera_recon requires an IP address or CIDR in 'value'.")
         if net.num_addresses > 256:
             raise ValueError("INVALID_INPUT: camera_recon accepts at most a /24.")
+        host_local = (net.is_loopback or net.is_link_local or net.is_unspecified
+                      or net.is_multicast or net.is_reserved)
+        if host_local and os.environ.get("CAMERA_SCAN_ALLOW_LOCAL") != "1":
+            raise ValueError(
+                "INVALID_INPUT: camera_recon does not scan loopback, link-local, multicast or reserved "
+                "addresses (set CAMERA_SCAN_ALLOW_LOCAL=1 to allow them)."
+            )
         allow_public = os.environ.get("CAMERA_SCAN_ALLOW_PUBLIC") == "1"
         if not allow_public and not (net.is_private or net.is_loopback):
             raise ValueError(
@@ -46,8 +61,7 @@ class CameraAdapter(BaseAdapter):
             rc, out, err = await run_tool(cmd, timeout=600, cwd=d)
             if not os.path.exists(out_file):
                 raise service_error(f"CCTV scanner produced no output (rc={rc}): {(err or out)[-300:]}")
-            with open(out_file, encoding="utf-8") as f:
-                data = json.load(f)
+            data = await read_json(out_file)
         info = data.get("scan_info", {})
         obs = [{
             "entity_type": "NetworkScan",

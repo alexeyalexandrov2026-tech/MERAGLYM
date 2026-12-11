@@ -1,6 +1,8 @@
+import asyncio
+import importlib.util
 import os
 import tempfile
-from typing import Any, Dict, List
+from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
 from meraglym.osint._util import assert_public_url, dependency_error, service_error
@@ -8,6 +10,13 @@ from meraglym.osint._util import assert_public_url, dependency_error, service_er
 MAX_BYTES = 25 * 1024 * 1024
 SKIP_TAGS = ("JPEGThumbnail", "TIFFThumbnail", "Filename", "EXIF MakerNote")
 
+
+
+def _read_exif(path: str):
+    import exifread
+
+    with open(path, "rb") as f:
+        return exifread.process_file(f, details=False)
 
 class MetadataAdapter(BaseAdapter):
     """EXIF / file metadata extraction (exifread) from an image URL or an uploaded file.
@@ -19,13 +28,11 @@ class MetadataAdapter(BaseAdapter):
     region = "GLOBAL"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(payload.get("value") or "").strip()
         if not value:
             raise ValueError("INVALID_INPUT: metadata_extractor requires an image URL or uploaded file name.")
-        try:
-            import exifread
-        except ImportError:
+        if importlib.util.find_spec("exifread") is None:
             raise dependency_error("exifread not installed (pip install exifread).")
         tmp = None
         try:
@@ -72,8 +79,7 @@ class MetadataAdapter(BaseAdapter):
                 if not path.startswith(base + os.sep) or not os.path.isfile(path):
                     raise ValueError("INVALID_INPUT: file not found in the upload directory.")
                 content_type = None
-            with open(path, "rb") as f:
-                tags = exifread.process_file(f, details=False)
+            tags = await asyncio.to_thread(_read_exif, path)
             size = os.path.getsize(path)
         finally:
             if tmp and os.path.exists(tmp):

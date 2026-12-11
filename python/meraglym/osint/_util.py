@@ -17,10 +17,11 @@ the worker marks the job FAILED immediately instead of retrying.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import sys
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 PERMANENT_ERROR_PREFIXES = (
     "EXTERNAL_DEPENDENCY_UNAVAILABLE",
@@ -42,7 +43,7 @@ def service_error(msg: str) -> RuntimeError:
     return RuntimeError(f"REQUIRES_EXTERNAL_SERVICE: {msg}")
 
 
-def find_executable(name: str, env_var: Optional[str] = None) -> Optional[str]:
+def find_executable(name: str, env_var: str | None = None) -> str | None:
     """Return a path to ``name`` from ``env_var`` or ``PATH`` (or ``MERAGLYM_TOOLS_BIN``)."""
     if env_var:
         p = os.environ.get(env_var)
@@ -56,7 +57,7 @@ def find_executable(name: str, env_var: Optional[str] = None) -> Optional[str]:
     return shutil.which(name)
 
 
-def script_python(script_path: str, env_var: Optional[str] = None) -> str:
+def script_python(script_path: str, env_var: str | None = None) -> str:
     """Interpreter for a script-based tool.
 
     Order: explicit ``<TOOL>_PYTHON`` env var, a ``.venv`` next to the script
@@ -78,8 +79,8 @@ async def run_tool(
     cmd: Sequence[str],
     *,
     timeout: float = 300,
-    cwd: Optional[str] = None,
-    env: Optional[dict] = None,
+    cwd: str | None = None,
+    env: dict | None = None,
 ) -> tuple[int, str, str]:
     """Run an external tool without a shell; kill it on timeout."""
     full_env = os.environ.copy()
@@ -104,7 +105,7 @@ async def run_tool(
         except Exception:
             proc.kill()
         raise
-    except asyncio.TimeoutError:
+    except TimeoutError:
         try:
             os.killpg(proc.pid, 9)
         except Exception:
@@ -172,3 +173,13 @@ def assert_public_url(url: str) -> None:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if not ip.is_global:
             raise ValueError(f"INVALID_INPUT: {parts.hostname} resolves to a non-public address; refused.")
+
+
+def _load_json(path: str):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+async def read_json(path: str):
+    """Load a JSON file a tool wrote, off the event loop."""
+    return await asyncio.to_thread(_load_json, path)

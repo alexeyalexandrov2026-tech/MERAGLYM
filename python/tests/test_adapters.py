@@ -2,9 +2,9 @@ import builtins
 
 import pytest
 
-from meraglym.osint.general.stix import StixAdapter
-from meraglym.osint.cis.rfsd import RfsdAdapter
 from meraglym.osint.cis.egrul import EgrulAdapter
+from meraglym.osint.cis.rfsd import RfsdAdapter
+from meraglym.osint.general.stix import StixAdapter
 
 
 @pytest.mark.asyncio

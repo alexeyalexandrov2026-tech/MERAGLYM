@@ -4,16 +4,15 @@ import os
 import threading
 import time
 import traceback
-from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 
-from meraglym.db.session import connect
-from meraglym.etl.ingest_arf import run_etl
-
 # Importing the package registers every adapter (see meraglym/osint/__init__.py).
 import meraglym.osint  # noqa: F401
+from meraglym.db.session import connect
+from meraglym.etl.ingest_arf import run_etl
 from meraglym.osint._util import PERMANENT_ERROR_PREFIXES, service_error
 
 POLL_INTERVAL = float(os.environ.get("WORKER_POLL_INTERVAL", "2"))
@@ -30,7 +29,7 @@ WORKER_LOST_ERROR = "WORKER_LOST: the job stopped reporting progress while RUNNI
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _is_permanent(exc: BaseException) -> bool:
@@ -54,7 +53,7 @@ class _Heartbeat:
     reap_stale_jobs() uses the missing beat to tell a dead job from a slow one.
     """
 
-    def __init__(self, job_id: int, connect_fn: Callable[[], "psycopg.Connection"], interval: Optional[float] = None):
+    def __init__(self, job_id: int, connect_fn: Callable[[], "psycopg.Connection"], interval: float | None = None):
         self.job_id = job_id
         self._connect = connect_fn
         self.interval = HEARTBEAT_INTERVAL if interval is None else interval
@@ -96,16 +95,17 @@ class _Heartbeat:
 def _run_job(conn, job_id: int, job_type: str, payload: dict) -> dict:
     if job_type == "ingest_arf":
         source = payload.get("file_path", "https://raw.githubusercontent.com/lockfale/OSINT-Framework/master/public/arf.json")
-        if not (source.startswith("http://") or source.startswith("https://")):
+        if not source.startswith(("http://", "https://")):
             script_dir = os.path.dirname(os.path.abspath(__file__))
             source = os.path.abspath(os.path.join(script_dir, source))
         run_etl(source)
         return {"status": "success", "message": f"{source} ingested successfully"}
 
     if job_type == "run_adapter":
-        from meraglym.osint.registry import registry
-        from meraglym.intelligence.resolution import EntityResolutionEngine
         import asyncio
+
+        from meraglym.intelligence.resolution import EntityResolutionEngine
+        from meraglym.osint.registry import registry
 
         adapter_id = payload.get("adapter_identifier")
         if not adapter_id:
@@ -170,7 +170,7 @@ def process_job(
     payload: dict,
     retry_count: int,
     max_retries: int,
-    heartbeat_connect: Optional[Callable[[], "psycopg.Connection"]] = None,
+    heartbeat_connect: Callable[[], "psycopg.Connection"] | None = None,
 ):
     """Run one claimed job and record its outcome.
 
@@ -204,7 +204,7 @@ def process_job(
 
     except Exception as e:
         conn.rollback()
-        error_msg = f"{str(e)}\n{traceback.format_exc()}"
+        error_msg = f"{e!s}\n{traceback.format_exc()}"
         print(f"Job {job_id} failed: {e}", flush=True)
 
         # Permanent errors (bad input, missing tool/credential) are not retried.
@@ -223,7 +223,7 @@ def process_job(
         conn.commit()
 
 
-def reap_stale_jobs(conn, stale_after: Optional[float] = None) -> int:
+def reap_stale_jobs(conn, stale_after: float | None = None) -> int:
     """Requeue RUNNING jobs whose worker stopped heartbeating.
 
     A lost run counts as an attempt: the job goes to RETRY while retries remain
@@ -250,7 +250,7 @@ def reap_stale_jobs(conn, stale_after: Optional[float] = None) -> int:
     return len(reaped)
 
 
-def claim_and_process(conn, heartbeat_connect: Optional[Callable[[], "psycopg.Connection"]] = None) -> bool:
+def claim_and_process(conn, heartbeat_connect: Callable[[], "psycopg.Connection"] | None = None) -> bool:
     """Claim the oldest runnable job (if any) and process it. Returns True if a job ran."""
     with conn.cursor() as cur:
         # Select the oldest pending or retry job
@@ -301,11 +301,9 @@ def poll_jobs():
                 continue  # immediately look for the next job
         except (psycopg.OperationalError, psycopg.InterfaceError) as e:
             print(f"Database connection lost: {e}; reconnecting in {backoff}s", flush=True)
-            try:
+            with contextlib.suppress(Exception):
                 if conn is not None:
                     conn.close()
-            except Exception:
-                pass
             conn = None
             time.sleep(backoff)
             backoff = min(backoff * 2, 60)

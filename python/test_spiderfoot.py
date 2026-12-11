@@ -5,6 +5,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from meraglym.osint.general.spiderfoot import SpiderFootAdapter
 
+
 async def main():
     adapter = SpiderFootAdapter()
     print("Testing SpiderFootAdapter...")
