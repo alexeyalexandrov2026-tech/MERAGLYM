@@ -16,10 +16,15 @@ npm install
 npm run prisma:generate      # generates both the Postgres and SQLite clients
 # Point DATABASE_URL at Postgres for remote mode, e.g. via docker-compose:
 docker compose up -d db
-DATABASE_URL="postgresql://meraglym:meraglym_password@localhost:5432/meraglym_osint?schema=public" npm run dev
+export DATABASE_URL="postgresql://meraglym:meraglym_password@localhost:5432/meraglym_osint?schema=public"
+npx prisma db push           # create the tables (the repo has no migrations)
+npm run dev
 ```
 
-Open http://localhost:3000.
+Open http://localhost:3000. A fresh database is empty: load the OSINT tree with
+`POST /api/refresh` (needs `JOBS_ADMIN_TOKEN`, see below), e.g.
+`JOBS_ADMIN_TOKEN=<16+ chars> npm run dev`, then
+`curl -X POST -H "x-admin-token: <token>" http://localhost:3000/api/refresh`.
 
 ## Build targets and database modes
 

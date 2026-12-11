@@ -16,8 +16,25 @@ const sqliteRuntimeFiles = [
   "./src/generated/prisma-sqlite/**",
 ];
 
+// Baseline security headers for every response (web, Docker and desktop).
+// The CSP only restricts framing, plugins and <base>: a full script policy
+// would need per-request nonces for Next's inline scripts. No HSTS here: the
+// desktop app is served over plain http://127.0.0.1, and Cloudflare handles
+// HTTPS for the web deploy.
+const securityHeaders = [
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+];
+
 const nextConfig: NextConfig = {
   output: "standalone",
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
   // Inlined at build time, so `process.env.MERAGLYM_TARGET === "desktop"` is a
   // constant and the SQLite branch is removed from web builds entirely.
   env: {
@@ -32,6 +49,14 @@ const nextConfig: NextConfig = {
         // Keep the native driver external so it is required at runtime rather
         // than bundled by the server compiler.
         serverExternalPackages: ["better-sqlite3", "@prisma/adapter-better-sqlite3"],
+        // Turbopack's build cache (.next/cache, on by default since 16.3) does
+        // not key on MERAGLYM_TARGET: a desktop build after a web build in the
+        // same checkout reused the web compilation and shipped without the
+        // SQLite path. Desktop builds neither read nor write that cache, so
+        // it only ever holds web builds.
+        experimental: {
+          turbopackFileSystemCacheForBuild: false,
+        },
       }
     : {
         // pg loads `pg-cloudflare` only on Cloudflare Workers, through its
