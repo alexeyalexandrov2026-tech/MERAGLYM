@@ -16,7 +16,7 @@ async function main() {
     data: {
       type: "ingest_arf",
       status: "PENDING",
-      payload: { file_path: "../../../arf.json" }
+      payload: { file_path: "../../../public/arf.json" }
     }
   });
   

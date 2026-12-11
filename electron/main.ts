@@ -118,6 +118,25 @@ async function startServer(): Promise<number> {
   return port;
 }
 
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+function openExternalWebUrl(url: string): void {
+  try {
+    const { protocol } = new URL(url);
+    if (protocol === "http:" || protocol === "https:") {
+      void shell.openExternal(url);
+    }
+  } catch {
+    // Not a valid URL: ignore.
+  }
+}
+
 function createWindow(baseUrl: string): void {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -139,15 +158,18 @@ function createWindow(baseUrl: string): void {
   mainWindow.loadURL(baseUrl);
 
   // Open external links (target=_blank / http links) in the system browser.
+  // Compare whole origins (a prefix check would let :3000 match :30001), and
+  // hand only http(s) URLs to the OS: other schemes (file:, ms-msdt:, ...)
+  // can launch local programs.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(origin)) return { action: "allow" };
-    shell.openExternal(url);
+    if (originOf(url) === origin) return { action: "allow" };
+    openExternalWebUrl(url);
     return { action: "deny" };
   });
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(origin)) {
+    if (originOf(url) !== origin) {
       event.preventDefault();
-      shell.openExternal(url);
+      openExternalWebUrl(url);
     }
   });
 
