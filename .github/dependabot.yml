@@ -10,6 +10,10 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # Types must match the Node version the app runs on (22 LTS).
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: uv
     directory: /python
@@ -29,3 +33,7 @@ updates:
     directories: [/, /python]
     schedule:
       interval: weekly
+    ignore:
+      # Stay on the Node LTS line; move to the next LTS on purpose.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
