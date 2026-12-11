@@ -98,7 +98,7 @@ immediately with a classified error instead of retrying:
 | `geospatial_mapper` | BSSID / SSID | `GEOWIFI_PATH` → `geowifi.py` (keys for WiGLE/Google/Combain optional) |
 | `metadata_extractor` | image URL / upload name | `exifread` (dependency); uploads in `METADATA_UPLOAD_DIR` |
 | `crypto_recon` | BTC / ETH address | BTC keyless (Esplora); ETH needs `ETHERSCAN_API_KEY` |
-| `camera_recon` | IP / CIDR ≤ /24 | `CCTVSCAN_PATH` → CCTV-scanner `latest.py`; public IPs need `CAMERA_SCAN_ALLOW_PUBLIC=1` |
+| `camera_recon` | IP / CIDR ≤ /24 | `CCTVSCAN_PATH` → CCTV-scanner `latest.py`; public IPs need `CAMERA_SCAN_ALLOW_PUBLIC=1`; loopback, link-local (e.g. 169.254.169.254), multicast and reserved addresses need `CAMERA_SCAN_ALLOW_LOCAL=1` |
 | `darkweb_mapper` | v3 .onion URL | `TORBOT_PATH` → TorBot `main.py` + tor SOCKS (`TOR_SOCKS_HOST`/`PORT`) |
 | `spiderfoot_meta` | domain / IP | `SPIDERFOOT_PATH` → `sf.py` |
 | `opencti_connector` | indicator | `OPENCTI_URL` + `OPENCTI_TOKEN` |

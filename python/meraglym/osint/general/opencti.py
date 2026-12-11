@@ -1,5 +1,5 @@
 import os
-from typing import Any, Dict, List
+from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
 from meraglym.osint._util import credential_error, service_error
@@ -23,7 +23,7 @@ class OpenCTIAdapter(BaseAdapter):
     region = "GLOBAL"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(payload.get("value") or "").strip()
         if not value:
             raise ValueError("INVALID_INPUT: opencti_connector requires an indicator in 'value'.")

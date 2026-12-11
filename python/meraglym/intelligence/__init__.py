@@ -1,4 +1,4 @@
-from .resolution import EntityResolutionEngine
 from .correlation import CorrelationEngine
+from .resolution import EntityResolutionEngine
 
-__all__ = ["EntityResolutionEngine", "CorrelationEngine"]
+__all__ = ["CorrelationEngine", "EntityResolutionEngine"]

@@ -19,9 +19,8 @@ async def call(source: str, module: str, client_name: str, method: str, *args):
     """Instantiate ``client_name`` with a proxy-aware httpx client and call ``method``."""
     cls = import_client(module, client_name)
     try:
-        async with ru_http_client(timeout=30.0) as http:
-            async with cls(client=http) as client:
-                return await getattr(client, method)(*args)
+        async with ru_http_client(timeout=30.0) as http, cls(client=http) as client:
+            return await getattr(client, method)(*args)
     except RuntimeError as e:
         if str(e).startswith(("EXTERNAL_DEPENDENCY_UNAVAILABLE", "REQUIRES_", "GEO_BLOCKED")):
             raise

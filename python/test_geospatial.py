@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from meraglym.osint.general.geospatial import GeospatialAdapter
 
+
 async def main():
     adapter = GeospatialAdapter()
     print("Testing GeospatialAdapter...")

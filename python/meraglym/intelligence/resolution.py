@@ -1,4 +1,3 @@
-from typing import Optional, Tuple
 import json
 
 # Used when an adapter does not say how sure it is: "unknown", not "certain".
@@ -25,7 +24,7 @@ class EntityResolutionEngine:
         if self.autocommit:
             self.conn.commit()
 
-    def resolve_entity(self, entity_type: str, value: str, aliases: list = None) -> Tuple[Optional[int], bool]:
+    def resolve_entity(self, entity_type: str, value: str, aliases: list | None = None) -> tuple[int | None, bool]:
         """
         Attempts to resolve an entity by its type and value.
         If it finds a match, returns (entity_id, True).
@@ -94,10 +93,10 @@ class EntityResolutionEngine:
         self,
         entity_type: str,
         value: str,
-        metadata: dict = None,
-        confidence: Optional[float] = None,
-        reliability: Optional[float] = None,
-        aliases: list = None,
+        metadata: dict | None = None,
+        confidence: float | None = None,
+        reliability: float | None = None,
+        aliases: list | None = None,
     ) -> int:
         """
         Main entry point for adapters. Resolves the entity, and if missing, inserts it.
@@ -168,7 +167,7 @@ class EntityResolutionEngine:
         self._commit()
         return source_id
 
-    def record_observation(self, entity_id: int, source_id: Optional[int], payload: dict) -> int:
+    def record_observation(self, entity_id: int, source_id: int | None, payload: dict) -> int:
         """Store one sighting of an entity: which source saw it, when, and what it reported."""
         with self.conn.cursor() as cur:
             cur.execute('''

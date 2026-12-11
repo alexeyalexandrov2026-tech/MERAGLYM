@@ -1,9 +1,7 @@
-import json
-from unittest.mock import patch, MagicMock
-from datetime import datetime, timezone
-import pytest
+from unittest.mock import patch
 
 from meraglym.etl.worker import process_job
+
 
 class DummyCursor:
     def __init__(self):

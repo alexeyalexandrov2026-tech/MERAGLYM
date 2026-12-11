@@ -4,10 +4,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from meraglym.osint.registry import registry
-import meraglym.osint
+
 
 async def main():
-    print(f"--- MERAGLYM E2E PIPELINE TEST ---")
+    print("--- MERAGLYM E2E PIPELINE TEST ---")
     print(f"Total Registered Adapters: {len(registry._adapters)}\n")
     
     # Define payloads for different adapters
@@ -45,9 +45,9 @@ async def main():
             obs = await asyncio.wait_for(adapter.execute(payload), timeout=10.0)
             results[identifier] = f"SUCCESS - {len(obs)} observations"
             print(f"  -> SUCCESS ({len(obs)} observations)")
-        except asyncio.TimeoutError:
+        except TimeoutError:
             results[identifier] = "TIMEOUT"
-            print(f"  -> TIMEOUT")
+            print("  -> TIMEOUT")
         except Exception as e:
             err = str(e)
             if "EXTERNAL_DEPENDENCY_UNAVAILABLE" in err:

@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
 from meraglym.osint._util import require_str, ru_http_client, ru_service_error
@@ -13,7 +13,7 @@ class SudrfAdapter(BaseAdapter):
     region = "RU"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         target = require_str(payload, what="name or INN")
         import json
         # Simple full-text query in the format used by the portal's own search box.

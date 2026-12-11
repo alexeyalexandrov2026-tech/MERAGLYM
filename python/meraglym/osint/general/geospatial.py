@@ -1,10 +1,15 @@
-import json
 import os
 import re
-from typing import Any, Dict, List
+from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
-from meraglym.osint._util import dependency_error, run_tool, script_python, service_error
+from meraglym.osint._util import (
+    dependency_error,
+    read_json,
+    run_tool,
+    script_python,
+    service_error,
+)
 
 BSSID_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
@@ -16,7 +21,7 @@ class GeospatialAdapter(BaseAdapter):
     region = "GLOBAL"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         value = str(payload.get("value") or "").strip()
         if not value:
             raise ValueError("INVALID_INPUT: geospatial_mapper requires a BSSID or SSID in 'value'.")
@@ -38,8 +43,7 @@ class GeospatialAdapter(BaseAdapter):
         if not os.path.exists(path):
             raise service_error(f"GeoWiFi produced no result file (rc={rc}): {(err or out)[-300:]}")
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
+            data = await read_json(path)
         finally:
             try:
                 os.remove(path)
