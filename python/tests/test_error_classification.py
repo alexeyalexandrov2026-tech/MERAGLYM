@@ -69,3 +69,12 @@ def test_stix_payload_errors_are_classified_as_invalid_input(payload):
     with pytest.raises(ValueError) as e:
         asyncio.run(StixAdapter().execute(payload))
     assert worker._is_permanent(e.value)
+
+
+def test_missing_arf_file_fails_at_once(tmp_path):
+    conn = DummyConnection()
+    missing = str(tmp_path / "missing-arf.json")
+    worker.process_job(conn, 1, "ingest_arf", {"file_path": missing}, retry_count=0, max_retries=3)
+    status, error = conn.cursor_obj.params[-1][:2]
+    assert status == "FAILED"  # used to be retried three times
+    assert error.startswith("INVALID_INPUT: file") and "missing-arf.json" in error

@@ -1,4 +1,6 @@
-from typing import Dict, List, Type
+
+from typing import ClassVar
+
 from .base import BaseAdapter
 
 
@@ -7,10 +9,10 @@ class AdapterRegistry:
     Central registry for all OSINT adapters to prevent duplicate toolsets and
     enable dynamic lookup based on source identifier.
     """
-    _adapters: Dict[str, Type[BaseAdapter]] = {}
+    _adapters: ClassVar[dict[str, type[BaseAdapter]]] = {}
 
     @classmethod
-    def register(cls, adapter_class: Type[BaseAdapter]):
+    def register(cls, adapter_class: type[BaseAdapter]):
         """Register an adapter class by its identifier."""
         identifier = adapter_class.identifier
         existing = cls._adapters.get(identifier)
@@ -20,7 +22,7 @@ class AdapterRegistry:
         return adapter_class
 
     @classmethod
-    def identifiers(cls) -> List[str]:
+    def identifiers(cls) -> list[str]:
         return sorted(cls._adapters)
 
     @classmethod

@@ -1,6 +1,5 @@
-import pytest
 from meraglym.intelligence.resolution import EntityResolutionEngine
-from unittest.mock import patch
+
 
 class MockCursor:
     def __init__(self):
@@ -63,7 +62,7 @@ def test_person_not_merged():
     conn.cursor_obj.rows = [(1, None)] # Mock existing entity ID 1
     
     # Person A
-    id_a, resolved_a = engine.resolve_entity("Person", "Иванов Иван Иванович")
+    _id_a, resolved_a = engine.resolve_entity("Person", "Иванов Иван Иванович")
     
     # If the engine correctly avoids merging ambiguous Person names, resolved_a should be False
     assert resolved_a is False, "Person entities must not be automatically merged by name alone."

@@ -1,8 +1,13 @@
 import re
-from typing import Any, Dict, List
+from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
-from meraglym.osint._util import dependency_error, find_executable, run_tool, service_error
+from meraglym.osint._util import (
+    dependency_error,
+    find_executable,
+    run_tool,
+    service_error,
+)
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 
@@ -13,7 +18,7 @@ class HoleheAdapter(BaseAdapter):
     region = "GLOBAL"
     version = "2.0.0"
 
-    async def execute(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    async def execute(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         email = str(payload.get("value") or "").strip()
         if not EMAIL_RE.match(email):
             raise ValueError("INVALID_INPUT: holehe requires a valid email in 'value'.")

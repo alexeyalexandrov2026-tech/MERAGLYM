@@ -2,21 +2,41 @@
  * Minimal protection for job creation / job results:
  *  - a shared admin token (env/secret JOBS_ADMIN_TOKEN) sent in the
  *    `x-admin-token` header (or `Authorization: Bearer …`);
- *  - a best-effort per-client limit on failed token attempts (per isolate);
+ *  - a best-effort limit on failed token attempts (per isolate/process): per
+ *    client, plus a global cap that holds even when a client can forge its
+ *    address;
  *  - a global DB-backed creation rate limit (see route.ts).
  * If JOBS_ADMIN_TOKEN is not configured, job creation is disabled.
  */
 
 const FAILED_WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILED = 10;
+const MAX_FAILED_GLOBAL = 1000;
 const failed = new Map<string, { count: number; first: number }>();
+let failedGlobal = { count: 0, first: 0 };
 
+const isCloudflareWorker =
+  typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
+
+/**
+ * The address failed attempts are counted against.
+ *
+ * On Cloudflare the edge sets `cf-connecting-ip` and replaces any value the
+ * client sent. Anywhere else (Docker, `next start`) a client can send any
+ * header, so `cf-connecting-ip` is ignored and the last `X-Forwarded-For` hop is
+ * used: the one appended by the nearest reverse proxy, or the socket address
+ * Next.js fills in when the request has no such header. A client talking to the
+ * Node server directly can still forge it, which the global cap bounds.
+ */
 export function clientKey(request: Request): string {
-  return (
-    request.headers.get("cf-connecting-ip") ??
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "local"
-  );
+  if (isCloudflareWorker) {
+    return request.headers.get("cf-connecting-ip") ?? "unknown";
+  }
+  const hops = (request.headers.get("x-forwarded-for") ?? "")
+    .split(",")
+    .map((hop) => hop.trim())
+    .filter(Boolean);
+  return hops.at(-1) ?? "local";
 }
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -54,7 +74,14 @@ export function checkAdmin(request: Request, opts: { countFailures?: boolean } =
   const key = clientKey(request);
   const now = Date.now();
   const entry = failed.get(key);
-  if (countFailures && entry && now - entry.first < FAILED_WINDOW_MS && entry.count >= MAX_FAILED) {
+  if (now - failedGlobal.first >= FAILED_WINDOW_MS) {
+    failedGlobal = { count: 0, first: now };
+  }
+  if (
+    countFailures &&
+    (failedGlobal.count >= MAX_FAILED_GLOBAL ||
+      (entry && now - entry.first < FAILED_WINDOW_MS && entry.count >= MAX_FAILED))
+  ) {
     return "locked";
   }
   const token = presentedToken(request);
@@ -64,6 +91,7 @@ export function checkAdmin(request: Request, opts: { countFailures?: boolean } =
     return "ok";
   }
   if (!countFailures) return "invalid";
+  failedGlobal.count += 1;
   if (!entry || now - entry.first >= FAILED_WINDOW_MS) {
     failed.set(key, { count: 1, first: now });
   } else {
@@ -71,4 +99,10 @@ export function checkAdmin(request: Request, opts: { countFailures?: boolean } =
   }
   if (failed.size > 5000) failed.clear();
   return "invalid";
+}
+
+/** Test hook: forget all recorded failures. */
+export function resetFailedAttempts(): void {
+  failed.clear();
+  failedGlobal = { count: 0, first: 0 };
 }

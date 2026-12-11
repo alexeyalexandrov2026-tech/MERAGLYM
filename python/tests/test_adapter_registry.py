@@ -2,9 +2,9 @@
 dependency / credential is missing (never "not found in registry")."""
 import pytest
 
-import meraglym.osint as osint
-from meraglym.osint import ALL_ADAPTER_IDENTIFIERS, registry
+from meraglym import osint
 from meraglym.etl import worker
+from meraglym.osint import ALL_ADAPTER_IDENTIFIERS, registry
 
 TOOL_ENV = ["SPIDERFOOT_PATH", "TORBOT_PATH", "GEOWIFI_PATH", "CCTVSCAN_PATH", "SOCIAL_ANALYZER_PATH",
             "MAIGRET_PATH", "HOLEHE_PATH", "GHUNT_PATH", "MERAGLYM_TOOLS_BIN", "OPENCTI_URL", "OPENCTI_TOKEN",
@@ -50,7 +50,7 @@ CASES = [
     ("geospatial_mapper", {"value": "00:0C:42:1F:65:E9"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
     ("spiderfoot_meta", {"value": "example.com"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
     ("darkweb_mapper", {"value": "http://" + "a" * 56 + ".onion"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
-    ("camera_recon", {"value": "127.0.0.1"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
+    ("camera_recon", {"value": "192.168.1.10"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
     ("opencti_connector", {"value": "1.2.3.4"}, "REQUIRES_USER_CREDENTIAL"),
     ("crypto_recon", {"value": "0x" + "1" * 40}, "REQUIRES_USER_CREDENTIAL"),
 ]
@@ -78,6 +78,23 @@ async def test_camera_refuses_public_targets(monkeypatch):
     monkeypatch.delenv("CAMERA_SCAN_ALLOW_PUBLIC", raising=False)
     with pytest.raises(ValueError, match="public"):
         await registry.get_adapter("camera_recon").execute({"value": "8.8.8.8"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["127.0.0.1", "::1", "169.254.169.254", "0.0.0.0", "224.0.0.1", "240.0.0.1"])
+async def test_camera_refuses_host_local_targets(monkeypatch, target):
+    monkeypatch.delenv("CAMERA_SCAN_ALLOW_LOCAL", raising=False)
+    monkeypatch.setenv("CAMERA_SCAN_ALLOW_PUBLIC", "1")  # does not unlock local addresses
+    with pytest.raises(ValueError, match="INVALID_INPUT") as e:
+        await registry.get_adapter("camera_recon").execute({"value": target})
+    assert worker._is_permanent(e.value)
+
+
+@pytest.mark.asyncio
+async def test_camera_allows_loopback_when_enabled(bare_env, monkeypatch):
+    monkeypatch.setenv("CAMERA_SCAN_ALLOW_LOCAL", "1")
+    with pytest.raises(RuntimeError, match="EXTERNAL_DEPENDENCY_UNAVAILABLE"):
+        await registry.get_adapter("camera_recon").execute({"value": "127.0.0.1"})
 
 
 @pytest.mark.asyncio
@@ -145,6 +162,7 @@ def test_ru_geo_block_without_proxy_is_permanent(monkeypatch):
 
 def test_assert_public_url_blocks_internal_hosts():
     import pytest
+
     from meraglym.osint._util import assert_public_url
 
     for url in ("http://127.0.0.1:8787/", "http://169.254.169.254/metadata", "http://10.0.0.4/", "file:///etc/passwd", "http://localhost/"):
@@ -154,9 +172,11 @@ def test_assert_public_url_blocks_internal_hosts():
 
 def test_argv_option_injection_rejected():
     import asyncio
+
     import pytest
-    from meraglym.osint.general.social import SocialMediaAdapter
+
     from meraglym.osint.general.holehe import HoleheAdapter
+    from meraglym.osint.general.social import SocialMediaAdapter
 
     with pytest.raises(ValueError):
         asyncio.run(SocialMediaAdapter().execute({"value": "--db"}))
@@ -169,6 +189,7 @@ def test_run_tool_killed_on_outer_cancel():
     import os
     import sys
     import time
+
     from meraglym.osint._util import run_tool
 
     marker = f"/tmp/meraglym-runtool-{os.getpid()}"
@@ -179,7 +200,7 @@ def test_run_tool_killed_on_outer_cancel():
                 run_tool([sys.executable, "-c", f"import time; time.sleep(1.5); open('{marker}','w').write('x')"], timeout=60),
                 timeout=0.3,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
 
     asyncio.run(main())
@@ -189,6 +210,7 @@ def test_run_tool_killed_on_outer_cancel():
 
 def test_stix_maps_common_types_and_relationships():
     import asyncio
+
     from meraglym.osint.general.stix import StixAdapter
 
     objs = [

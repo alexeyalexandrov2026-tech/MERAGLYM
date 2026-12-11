@@ -8,7 +8,7 @@ postgres service for this). Each test works in its own temporary schema, whose
 import os
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
@@ -99,7 +99,7 @@ def db():
 
 
 def _utc(minutes_ago: float = 0) -> datetime:
-    return datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+    return datetime.now(UTC) - timedelta(minutes=minutes_ago)
 
 
 def _insert_job(conn, *, status="PENDING", payload=None, retry_count=0, max_retries=3, updated_minutes_ago=0.0) -> int:

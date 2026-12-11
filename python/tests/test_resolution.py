@@ -1,7 +1,7 @@
-import pytest
 import json
+
 from meraglym.intelligence.resolution import EntityResolutionEngine
-from tests.test_worker import DummyConnection
+
 
 class MockCursor:
     def __init__(self):

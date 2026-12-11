@@ -14,10 +14,11 @@ by Prisma. It runs in two shapes from the same codebase:
 ```bash
 npm install
 npm run prisma:generate      # generates both the Postgres and SQLite clients
-# Point DATABASE_URL at Postgres for remote mode, e.g. via docker-compose:
+# Point DATABASE_URL at Postgres for remote mode, e.g. via docker compose:
+cp .env.example .env         # set POSTGRES_PASSWORD (letters and digits)
 docker compose up -d db
-export DATABASE_URL="postgresql://meraglym:meraglym_password@localhost:5432/meraglym_osint?schema=public"
-npx prisma db push           # create the tables (the repo has no migrations)
+export DATABASE_URL="postgresql://meraglym:<POSTGRES_PASSWORD>@localhost:5432/meraglym_osint?schema=public"
+npx prisma migrate deploy    # create the tables from prisma/migrations
 npm run dev
 ```
 
@@ -25,6 +26,25 @@ Open http://localhost:3000. A fresh database is empty: load the OSINT tree with
 `POST /api/refresh` (needs `JOBS_ADMIN_TOKEN`, see below), e.g.
 `JOBS_ADMIN_TOKEN=<16+ chars> npm run dev`, then
 `curl -X POST -H "x-admin-token: <token>" http://localhost:3000/api/refresh`.
+
+## Database schema changes
+
+The schema lives in `prisma/schema.prisma` and is applied with migrations in
+`prisma/migrations` (CI fails when the two disagree). To change it:
+
+```bash
+npx prisma migrate dev --name <change>   # against a development database
+```
+
+Deploy with `npx prisma migrate deploy`. A database that was created earlier
+with `prisma db push` (such as the production Supabase database) already has
+the tables: check that it matches, then record the baseline once, instead of
+running it:
+
+```bash
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+npx prisma migrate resolve --applied 0_init
+```
 
 ## Build targets and database modes
 
@@ -49,12 +69,30 @@ taken from `MERAGLYM_SQLITE_PATH`.
 To use the production database from the desktop app, set `MERAGLYM_DB_MODE=remote`
 and a Supabase `DATABASE_URL` in the environment the app is launched with.
 
-## Docker (web)
+## Docker
+
+The whole stack (PostgreSQL, migrations, web app, job worker):
+
+```bash
+cp .env.example .env          # set POSTGRES_PASSWORD and JOBS_ADMIN_TOKEN
+docker compose up --build
+curl -X POST -H "x-admin-token: <token>" http://localhost:3000/api/refresh   # load the tree
+```
+
+PostgreSQL is published on 127.0.0.1 only. The worker image (`python/Dockerfile`)
+contains no third-party OSINT tools; jobs for adapters that need one fail with
+`EXTERNAL_DEPENDENCY_UNAVAILABLE` until it is provided (see `python/README.md`).
+
+The web image alone:
 
 ```bash
 docker build -t meraglym-web .
 docker run -p 3000:3000 -e DATABASE_URL="postgresql://..." meraglym-web
 ```
+
+Expose the web container through a reverse proxy that sets `X-Forwarded-For`:
+outside Cloudflare, the limit on failed admin-token attempts counts per
+address from that header's last entry.
 
 The image uses Node 22 (Next.js 16 needs ≥ 20.9; Prisma 7 needs ^20.19/^22.12).
 
@@ -65,6 +103,13 @@ The `meraglym` Worker is built with [OpenNext](https://opennext.js.org/cloudflar
 it on every push to `main`: `wrangler deploy` runs the OpenNext build first
 (`build.command` in `wrangler.jsonc`). `DATABASE_URL` comes from the Worker's
 settings in the Cloudflare dashboard. `keep_vars` stops deploys from overwriting it.
+
+Version URLs are switched off (`preview_urls: false`). Builds of other branches
+upload a version of this Worker, and a version runs with the production
+database binding and secrets, so a public URL for it would run unreviewed code
+against production data. To preview branches, switch the Worker to Worker
+Previews in the dashboard (Settings → Builds); Previews use the `previews` block
+in `wrangler.jsonc`, which has no database.
 
 ```bash
 npm run preview:cf   # build and run the Worker locally (needs DATABASE_URL in .dev.vars)

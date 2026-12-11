@@ -1,4 +1,10 @@
-version: '3.8'
+# Local stack: PostgreSQL, schema migrations, the web app and the job worker.
+#   cp .env.example .env    # then set POSTGRES_PASSWORD (and JOBS_ADMIN_TOKEN)
+#   docker compose up --build
+# Load the OSINT tree once the web app is up: POST /api/refresh with the
+# x-admin-token header (see README.md).
+
+x-database-url: &database-url "postgresql://meraglym:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}@db:5432/meraglym_osint?schema=public"
 
 services:
   db:
@@ -6,10 +12,11 @@ services:
     container_name: meraglym-db
     environment:
       POSTGRES_USER: meraglym
-      POSTGRES_PASSWORD: meraglym_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
       POSTGRES_DB: meraglym_osint
+    # Reachable from this computer only, not from the network.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     restart: unless-stopped
@@ -19,6 +26,20 @@ services:
       timeout: 5s
       retries: 5
 
+  # Applies prisma/migrations, then exits. The web app and the worker wait for it.
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: builder
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
   web:
     build:
       context: .
@@ -27,10 +48,24 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - DATABASE_URL=postgresql://meraglym:meraglym_password@db:5432/meraglym_osint?schema=public
+      DATABASE_URL: *database-url
+      # At least 16 characters; without it, job creation and /api/refresh are disabled.
+      JOBS_ADMIN_TOKEN: ${JOBS_ADMIN_TOKEN:-}
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./python
+      dockerfile: Dockerfile
+    container_name: meraglym-worker
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:

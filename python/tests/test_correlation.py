@@ -1,6 +1,6 @@
-import pytest
 from meraglym.intelligence.correlation import CorrelationEngine
 from tests.test_worker import DummyConnection
+
 
 def test_correlation_engine_no_exceptions():
     conn = DummyConnection()

@@ -19,3 +19,12 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "ruff>=0.16.2",
 ]
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+# Adapters wrap third-party tools and network APIs and catch broad exceptions on
+# purpose, to turn any failure into a classified error (see osint/_util.py); the
+# worker loop must likewise survive any single failure.
+ignore = ["BLE001"]

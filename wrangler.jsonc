@@ -5,6 +5,12 @@
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-09-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // Version URLs (<version>-meraglym.<subdomain>.workers.dev and the per-branch
+  // alias) are off. Workers Builds uploads every non-production branch as a
+  // version of this Worker, and a version runs with this Worker's production
+  // bindings and secrets, so its URL would serve unreviewed branch code against
+  // the production database. Builds of other branches still run and upload.
+  "preview_urls": false,
   // `wrangler deploy` (the default Workers Builds deploy command) runs this
   // first, so a plain deploy always ships a fresh OpenNext build.
   "build": {
@@ -28,7 +34,8 @@
   },
   // Production database access: Hyperdrive config "meraglym-supabase" pointing
   // at the Supabase session pooler as role meraglym_app. The schema comes from
-  // the DATABASE_URL secret (?schema=meraglym). Not set for previews.
+  // the DATABASE_URL secret (?schema=meraglym). Every uploaded version of this
+  // Worker gets it, which is why "preview_urls" is false above.
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
@@ -39,10 +46,11 @@
   "observability": {
     "enabled": true
   },
-  // Pull-request builds run `wrangler preview`, which requires this block.
-  // Previews don't inherit production settings: no DATABASE_URL secret (so a
-  // preview never touches the production database) and no service bindings
-  // (unsupported in Previews; the self-reference is only used for caching).
+  // Settings for Worker Previews (`wrangler preview`), which some Workers
+  // Builds setups run for non-production branches instead of uploading a
+  // version. Previews don't inherit production settings: no Hyperdrive binding,
+  // no DATABASE_URL secret and no service bindings (unsupported in Previews; the
+  // self-reference is only used for caching), so a Preview has no database.
   "previews": {
     "images": {
       "binding": "IMAGES"
