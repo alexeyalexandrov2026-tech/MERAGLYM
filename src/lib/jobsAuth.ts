@@ -12,8 +12,29 @@
 const FAILED_WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILED = 10;
 const MAX_FAILED_GLOBAL = 1000;
-const failed = new Map<string, { count: number; first: number }>();
+/** Wrong tokens allowed on read-only checks per client before they stop being compared. */
+const MAX_FAILED_READ = 30;
+type Bucket = { count: number; first: number };
+const failed = new Map<string, Bucket>();
+const failedRead = new Map<string, Bucket>();
 let failedGlobal = { count: 0, first: 0 };
+let failedReadGlobal = { count: 0, first: 0 };
+
+/** Adds one failure for `key`; resets the count once its window has passed. */
+function recordFailure(map: Map<string, Bucket>, key: string, now: number): void {
+  const entry = map.get(key);
+  if (!entry || now - entry.first >= FAILED_WINDOW_MS) {
+    map.set(key, { count: 1, first: now });
+  } else {
+    entry.count += 1;
+  }
+  if (map.size > 5000) map.clear();
+}
+
+function overLimit(map: Map<string, Bucket>, key: string, now: number, limit: number): boolean {
+  const entry = map.get(key);
+  return !!entry && now - entry.first < FAILED_WINDOW_MS && entry.count >= limit;
+}
 
 const isCloudflareWorker =
   typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
@@ -64,8 +85,9 @@ export type AuthResult = "ok" | "missing" | "invalid" | "locked" | "disabled";
 /**
  * `countFailures: false` is for read-only polling (GET /api/jobs): a wrong or
  * half-typed token there just yields redacted data and must not lock the
- * admin out of POST. Brute force via GET is impractical for a >=16-char random
- * token and only ever reveals what the token already protects.
+ * admin out of POST. Those failures go to a separate per-client counter: after
+ * MAX_FAILED_READ wrong tokens in the window, read-only checks return "locked"
+ * without comparing the token, so GET cannot be used to guess it.
  */
 export function checkAdmin(request: Request, opts: { countFailures?: boolean } = {}): AuthResult {
   const countFailures = opts.countFailures ?? true;
@@ -73,36 +95,37 @@ export function checkAdmin(request: Request, opts: { countFailures?: boolean } =
   if (!expected || expected.length < 16) return "disabled";
   const key = clientKey(request);
   const now = Date.now();
-  const entry = failed.get(key);
   if (now - failedGlobal.first >= FAILED_WINDOW_MS) {
     failedGlobal = { count: 0, first: now };
   }
-  if (
-    countFailures &&
-    (failedGlobal.count >= MAX_FAILED_GLOBAL ||
-      (entry && now - entry.first < FAILED_WINDOW_MS && entry.count >= MAX_FAILED))
-  ) {
+  if (now - failedReadGlobal.first >= FAILED_WINDOW_MS) {
+    failedReadGlobal = { count: 0, first: now };
+  }
+  if (countFailures) {
+    if (failedGlobal.count >= MAX_FAILED_GLOBAL || overLimit(failed, key, now, MAX_FAILED)) return "locked";
+  } else if (failedReadGlobal.count >= MAX_FAILED_GLOBAL || overLimit(failedRead, key, now, MAX_FAILED_READ)) {
     return "locked";
   }
   const token = presentedToken(request);
   if (!token) return "missing";
   if (timingSafeEqual(token, expected)) {
-    failed.delete(key);
+    if (countFailures) failed.delete(key);
     return "ok";
   }
-  if (!countFailures) return "invalid";
-  failedGlobal.count += 1;
-  if (!entry || now - entry.first >= FAILED_WINDOW_MS) {
-    failed.set(key, { count: 1, first: now });
-  } else {
-    entry.count += 1;
+  if (!countFailures) {
+    failedReadGlobal.count += 1;
+    recordFailure(failedRead, key, now);
+    return "invalid";
   }
-  if (failed.size > 5000) failed.clear();
+  failedGlobal.count += 1;
+  recordFailure(failed, key, now);
   return "invalid";
 }
 
 /** Test hook: forget all recorded failures. */
 export function resetFailedAttempts(): void {
   failed.clear();
+  failedRead.clear();
   failedGlobal = { count: 0, first: 0 };
+  failedReadGlobal = { count: 0, first: 0 };
 }

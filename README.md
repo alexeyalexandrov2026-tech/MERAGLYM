@@ -305,3 +305,25 @@ the desktop build needs no Python runtime.
 | `scripts/build-seeddb.ts` | Builds the bundled seed SQLite database |
 | `scripts/install-windows.ps1` | One-command Windows download, check and install |
 | `electron-builder.yml` | Windows packaging config |
+
+## License / Лицензия
+
+MERAGLYM is proprietary software: **all rights reserved** (see [`LICENSE`](LICENSE);
+Russian translation in [`LICENSE.ru.md`](LICENSE.ru.md)). You may read the code,
+use the website and install the official Windows releases, and pass the
+unmodified installer on free of charge. Copying, modifying, running your own
+copy, redistributing or building a product on this code, its design or its
+Russian translation requires written permission from the copyright holder.
+
+The tool catalogue (`public/arf.json`) comes from
+[OSINT Framework](https://github.com/lockfale/OSINT-Framework) and stays under
+its MIT License; see [`NOTICE`](NOTICE). The Windows installer also ships
+`THIRD_PARTY_LICENSES.txt` with the licenses of the bundled libraries.
+
+MERAGLYM — закрытое программное обеспечение, **все права защищены**. Можно
+читать код, пользоваться сайтом, устанавливать официальные выпуски для Windows
+и бесплатно передавать неизменённый установщик. Копировать, изменять,
+запускать свою копию, распространять или делать на этом коде, дизайне или
+русском переводе свой продукт можно только с письменного разрешения
+правообладателя. Каталог инструментов взят из OSINT Framework и остаётся под
+лицензией MIT (см. `NOTICE`).

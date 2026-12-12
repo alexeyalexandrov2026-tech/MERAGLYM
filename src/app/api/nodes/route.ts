@@ -6,9 +6,17 @@ import { localizeNode } from "@/lib/osintI18n";
 
 /**
  * GET /api/nodes?parentId=<id|null>  - direct children of a node
- * GET /api/nodes?ancestorId=<id>     - every node below a category
+ * GET /api/nodes?ancestorId=<id>     - every node below a category (not a root)
  * Optional `lang=ru` returns category names and tool text in Russian.
  */
+
+/** A node id: a positive integer that fits the database column. */
+function parseId(value: string): number | null {
+  if (!/^\d{1,10}$/.test(value)) return null;
+  const id = Number(value);
+  return id > 0 && id <= 2147483647 ? id : null;
+}
+
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const locale = parseLocale(searchParams.get("lang")) ?? "en";
@@ -19,17 +27,21 @@ export async function GET(request: NextRequest) {
     const prisma = await getPrisma();
 
     if (ancestorParam !== null) {
-      const ancestorId = parseInt(ancestorParam, 10);
-      if (isNaN(ancestorId)) {
+      const ancestorId = parseId(ancestorParam);
+      if (ancestorId === null) {
         return NextResponse.json({ error: "Invalid ancestorId" }, { status: 400 });
       }
-      return NextResponse.json(await getDescendants(prisma, ancestorId, locale));
+      const nodes = await getDescendants(prisma, ancestorId, locale);
+      if (nodes === null) {
+        return NextResponse.json({ error: "ancestorId must be a category" }, { status: 400 });
+      }
+      return NextResponse.json(nodes);
     }
 
     let parentId: number | null = null;
     if (parentIdParam !== null && parentIdParam !== "null") {
-      parentId = parseInt(parentIdParam, 10);
-      if (isNaN(parentId)) {
+      parentId = parseId(parentIdParam);
+      if (parentId === null) {
         return NextResponse.json({ error: "Invalid parentId" }, { status: 400 });
       }
     }

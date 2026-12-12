@@ -81,7 +81,10 @@ jobs:
             "$root\resources\app.db",
             "$root\resources\app\dist-electron\main.js",
             "$root\resources\app\.next\standalone\server.js",
-            "$root\resources\app\.next\standalone\public\arf.json"
+            "$root\resources\app\.next\standalone\public\arf.json",
+            "$root\resources\LICENSE.txt",
+            "$root\resources\NOTICE.txt",
+            "$root\resources\THIRD_PARTY_LICENSES.txt"
           )
           foreach ($p in $required) {
             if (-not (Test-Path $p)) { throw "Missing from package: $p" }
@@ -181,6 +184,8 @@ jobs:
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item $exe.FullName $stage
           Copy-Item release\SHA256SUMS.txt $stage
+          Copy-Item LICENSE (Join-Path $stage "LICENSE.txt")
+          Copy-Item NOTICE (Join-Path $stage "NOTICE.txt")
           @"
           MERAGLYM $v for Windows (64-bit)
           ====================================
@@ -206,6 +211,12 @@ jobs:
 
           UNINSTALL
             Settings > Apps > Installed apps > MERAGLYM > Uninstall.
+
+          LICENSE
+            Copyright (c) 2026 MERAGLYM. All rights reserved. You may install and use
+            this release and pass the unmodified installer on free of charge; see
+            LICENSE.txt. Third-party notices: NOTICE.txt, and THIRD_PARTY_LICENSES.txt
+            in the installed program folder (resources).
           "@ -replace '(?m)^          ', '' | Out-File (Join-Path $stage "INSTALL.txt") -Encoding utf8
           $zip = "release\MERAGLYM-$v-windows-x64.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
@@ -227,7 +238,9 @@ jobs:
           $setup = Get-ChildItem $x -Filter *.exe | Select-Object -First 1
           $expected = @(Get-Content (Join-Path $x "SHA256SUMS.txt"))[0].Substring(0, 64)
           if ((Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "Installer in the archive does not match its SHA256SUMS.txt" }
-          if (-not (Test-Path (Join-Path $x "INSTALL.txt"))) { throw "INSTALL.txt missing from archive" }
+          foreach ($f in "INSTALL.txt", "LICENSE.txt", "NOTICE.txt") {
+            if (-not (Test-Path (Join-Path $x $f))) { throw "$f missing from archive" }
+          }
 
           Write-Host "Installing $($setup.Name) silently..."
           Start-Process $setup.FullName -ArgumentList "/S" -Wait

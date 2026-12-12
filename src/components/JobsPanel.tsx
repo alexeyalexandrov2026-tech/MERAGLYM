@@ -95,7 +95,8 @@ export default function JobsPanel() {
         cache: "no-store",
       });
       if (res.ok) {
-        setTokenInvalid(Boolean(stored) && res.headers.get("x-admin-auth") === "invalid");
+        const auth = res.headers.get("x-admin-auth");
+        setTokenInvalid(Boolean(stored) && (auth === "invalid" || auth === "locked"));
         const data = await res.json();
         setJobs(data);
       }
