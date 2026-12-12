@@ -159,3 +159,14 @@ model Event {
 
   @@index([timestamp])
 }
+
+// Counters for requests that present the admin token (src/lib/jobsAuth.ts,
+// checkAdminRateLimited). One row per client address and minute, plus one per
+// minute for all clients; rows past expiresAt are deleted as new ones arrive.
+model AdminAuthThrottle {
+  key       String   @id
+  count     Int      @default(0)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
