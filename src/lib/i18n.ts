@@ -43,6 +43,7 @@ export const dictionaries = {
       legendOpsec: "PASSIVE — the target cannot see you; ACTIVE — the target can notice the check (e.g. in its logs)",
       legalTitle: "USE RESPONSIBLY",
       legal: "Only for lawful purposes: respect privacy and data-protection laws and each service's terms. The catalog links to third-party sites and does not run searches on them.",
+      privacy: "Privacy policy",
       copyright: "© 2026 MERAGLYM. All rights reserved. Copying the code, design or translation requires written permission.",
       credit: "The tool list is based on OSINT Framework (MIT License).",
     },
@@ -153,6 +154,14 @@ export const dictionaries = {
       hide: "HIDE",
       redacted: "[details hidden — enter the admin token to see targets and results]"
     },
+    install: {
+      title: "Install MERAGLYM as an app",
+      textPrompt: "Add MERAGLYM to your home screen: it opens full screen like a normal app, no app store needed.",
+      textIos: "On iPhone or iPad: open this site in Safari, tap Share (the square with an arrow), then “Add to Home Screen”.",
+      textOther: "Open your browser menu (⋮) and choose “Install app” or “Add to Home screen”.",
+      button: "INSTALL",
+      close: "Close"
+    },
     common: {
       language: "Language"
     }
@@ -194,6 +203,7 @@ export const dictionaries = {
       legendOpsec: "ПАССИВНЫЙ — проверяемый вас не видит; АКТИВНЫЙ — проверяемый может заметить проверку (например, в логах)",
       legalTitle: "ИСПОЛЬЗУЙТЕ ОТВЕТСТВЕННО",
       legal: "Только в законных целях: соблюдайте законы о персональных данных и правила каждого сервиса. Каталог даёт ссылки на сторонние сайты и сам по ним ничего не ищет.",
+      privacy: "Политика конфиденциальности",
       copyright: "© 2026 MERAGLYM. Все права защищены. Копировать код, дизайн или перевод можно только с письменного разрешения.",
       credit: "Список инструментов основан на OSINT Framework (лицензия MIT).",
     },
@@ -303,6 +313,14 @@ export const dictionaries = {
       show: "ПОКАЗАТЬ РЕЗУЛЬТАТЫ",
       hide: "СКРЫТЬ",
       redacted: "[детали скрыты — введите токен администратора, чтобы видеть цели и результаты]"
+    },
+    install: {
+      title: "Установите MERAGLYM как приложение",
+      textPrompt: "Добавьте MERAGLYM на главный экран: он откроется на весь экран, как обычное приложение, без магазина приложений.",
+      textIos: "На iPhone или iPad: откройте сайт в Safari, нажмите «Поделиться» (квадрат со стрелкой), затем «На экран „Домой“».",
+      textOther: "Откройте меню браузера (⋮) и выберите «Установить приложение» или «Добавить на главный экран».",
+      button: "УСТАНОВИТЬ",
+      close: "Закрыть"
     },
     common: {
       language: "Язык"

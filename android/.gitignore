@@ -1,0 +1,11 @@
+# Build output and machine-specific files
+build/
+app/build/
+.gradle/
+local.properties
+# Signing keys and signed packages never go in git (public repository)
+*.jks
+*.keystore
+*.apk
+*.aab
+*.idsig

@@ -12,6 +12,32 @@ by Prisma. It runs in two shapes from the same codebase:
 **Open the web app:** https://meraglym.gorgona-one.com (also
 https://meraglym.alexey-alexandrov2026.workers.dev)
 
+## Install on Android or iPhone
+
+The web app installs on a phone like a normal app (a PWA): its own icon on the
+home screen, full screen without the address bar, no app store needed. It
+updates itself together with the site and shows an offline page when there is
+no connection.
+
+- **Android (Chrome, Edge, Samsung Internet):** open
+  https://meraglym.gorgona-one.com and press **INSTALL** on the home screen
+  card, or browser menu (⋮) → **Install app** / **Add to Home screen**.
+- **iPhone / iPad (Safari):** open the site, tap **Share** (the square with an
+  arrow) → **Add to Home Screen** → **Add**.
+
+### Установка на телефон (по-русски)
+
+- **Android (Chrome, Edge, Samsung Internet):** откройте
+  https://meraglym.gorgona-one.com и нажмите **УСТАНОВИТЬ** в карточке на главной
+  или меню браузера (⋮) → «Установить приложение» / «Добавить на главный экран».
+- **iPhone / iPad (Safari):** откройте сайт, нажмите «Поделиться» (квадрат со
+  стрелкой) → «На экран „Домой“» → «Добавить».
+
+Files: `src/app/manifest.ts` (app manifest), `public/sw.js` (service worker:
+caches static files and the offline page, never `/api/*`), `public/offline.html`,
+`public/icons/`, `src/components/InstallApp.tsx` (install card; hidden in the
+desktop build and once installed).
+
 ## Download for Windows
 
 Windows 10 or 11, 64-bit. The app installs for your user only (no administrator

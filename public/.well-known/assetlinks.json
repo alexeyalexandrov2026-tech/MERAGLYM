@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.meraglym.app",
+      "sha256_cert_fingerprints": [
+        "1E:64:F4:8D:68:F9:D5:98:0F:3A:4F:90:67:3E:50:1E:8F:B2:F8:38:66:7D:64:35:0C:68:96:0D:AF:4D:27:44"
+      ]
+    }
+  }
+]

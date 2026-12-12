@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import React, { useState } from "react";
 import type { CategorySummary } from "@/lib/catalog";
 import { useI18n } from "@/lib/i18nContext";
 import { formatNumber, toolCount } from "@/lib/i18n";
+import InstallApp from "@/components/InstallApp";
 import { categoryBlurb, categoryIcon, sortByCuratedOrder } from "@/lib/categoryInfo";
 
 interface HomeViewProps {
@@ -66,6 +68,8 @@ export default function HomeView({ categories, stats, onOpenCategory, onSearch }
         ))}
       </div>
 
+      <InstallApp />
+
       <h2 className="home-section-title">{t("home.haveTitle")}</h2>
       <p className="home-hint">{t("home.haveHint")}</p>
       <div className="home-categories">
@@ -106,6 +110,9 @@ export default function HomeView({ categories, stats, onOpenCategory, onSearch }
 
       <footer className="home-footer">
         <div>{t("home.copyright")}</div>
+        <div>
+          <Link href="/privacy">{t("home.privacy")}</Link>
+        </div>
         <div>
           {t("home.credit")}{" "}
           <a href="https://github.com/lockfale/OSINT-Framework" target="_blank" rel="noopener noreferrer">

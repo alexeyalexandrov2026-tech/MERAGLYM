@@ -50,7 +50,12 @@ const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // The service worker must be re-checked on every visit so updates reach
+      // installed apps quickly.
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
+    ];
   },
   // Inlined at build time, so `process.env.MERAGLYM_TARGET === "desktop"` is a
   // constant and the SQLite branch is removed from web builds entirely.

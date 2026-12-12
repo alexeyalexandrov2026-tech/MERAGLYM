@@ -1,0 +1,43 @@
+{
+  "packageId": "com.meraglym.app",
+  "host": "meraglym.gorgona-one.com",
+  "name": "MERAGLYM OSINT",
+  "launcherName": "MERAGLYM",
+  "display": "standalone",
+  "themeColor": "#0A0E17",
+  "themeColorDark": "#0A0E17",
+  "navigationColor": "#0A0E17",
+  "navigationColorDark": "#0A0E17",
+  "navigationDividerColor": "#0A0E17",
+  "navigationDividerColorDark": "#0A0E17",
+  "backgroundColor": "#0A0E17",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://meraglym.gorgona-one.com/icons/icon-512.png",
+  "maskableIconUrl": "https://meraglym.gorgona-one.com/icons/maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./meraglym-upload.jks",
+    "alias": "upload"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://meraglym.gorgona-one.com/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://meraglym.gorgona-one.com/",
+  "minSdkVersion": 24,
+  "orientation": "default",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "appVersion": "1.0.0"
+}
