@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
-import { ingestArf, type PrismaNodeClient } from "@/lib/etl/ingestArf";
+import { checkArfSource, ingestArf, type PrismaNodeClient } from "@/lib/etl/ingestArf";
 import { checkAdminRateLimited } from "@/lib/jobsAuth";
 
 export const dynamic = "force-dynamic";
@@ -8,8 +8,9 @@ export const dynamic = "force-dynamic";
 /**
  * Re-ingest the OSINT framework tree into the database (admin only: same
  * JOBS_ADMIN_TOKEN as /api/jobs, header `x-admin-token`). Defaults to the
- * bundled snapshot (public/arf.json); `?source=<https URL>` overrides it.
- * Local file paths are not accepted from the network.
+ * bundled snapshot (public/arf.json); `?source=<https URL>` overrides it, on a
+ * host from ARF_SOURCE_HOSTS (default raw.githubusercontent.com), with a time
+ * limit and a size cap. Local file paths are not accepted from the network.
  */
 export async function POST(request: Request) {
   const auth = await checkAdminRateLimited(request);
@@ -25,8 +26,9 @@ export async function POST(request: Request) {
   try {
     const url = new URL(request.url);
     const source = url.searchParams.get("source") ?? undefined;
-    if (source !== undefined && !/^https:\/\/[^\s]+$/.test(source)) {
-      return NextResponse.json({ error: "source must be an https:// URL" }, { status: 400 });
+    const problem = source === undefined ? null : checkArfSource(source);
+    if (problem) {
+      return NextResponse.json({ error: problem }, { status: 400 });
     }
 
     const prisma = await getPrisma();
