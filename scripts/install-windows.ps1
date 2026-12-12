@@ -72,7 +72,8 @@ function Install-Meraglym {
 
     $unpacked = Join-Path $work 'unpacked'
     Expand-Archive -LiteralPath $zipPath -DestinationPath $unpacked -Force
-    $setup = Get-ChildItem -LiteralPath $unpacked -Filter 'MERAGLYM Setup *.exe' | Select-Object -First 1
+    # "MERAGLYM-Setup-<v>.exe" since 0.2.0, "MERAGLYM Setup <v>.exe" before.
+    $setup = Get-ChildItem -LiteralPath $unpacked -Filter 'MERAGLYM*Setup*.exe' | Select-Object -First 1
     if (-not $setup) { throw "No installer found in $zipName." }
     $inner = Read-Sums (Join-Path $unpacked 'SHA256SUMS.txt')
     $setupHash = Get-Sha256 $setup.FullName

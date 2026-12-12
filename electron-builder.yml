@@ -40,7 +40,20 @@ win:
     - nsis
   # Provide build/icon.ico to customize the app icon.
 
+# Where installed apps look for updates (electron-updater, see electron/main.ts).
+# The build writes resources/app-update.yml from this and, next to the
+# installer, latest.yml and a .blockmap; the release workflow publishes those
+# with the installer, and the app downloads only the blocks that changed.
+publish:
+  provider: github
+  owner: alexeyalexandrov2026-tech
+  repo: MERAGLYM
+  releaseType: release
+
 nsis:
+  # No spaces: GitHub turns spaces in asset names into dots, and latest.yml
+  # must name the installer exactly as it is published.
+  artifactName: ${productName}-Setup-${version}.${ext}
   oneClick: true
   perMachine: false
   allowToChangeInstallationDirectory: false
