@@ -79,6 +79,7 @@ jobs:
           $required = @(
             "$root\MERAGLYM.exe",
             "$root\resources\app.db",
+            "$root\resources\app-update.yml",
             "$root\resources\app\dist-electron\main.js",
             "$root\resources\app\dist-electron\hostGuard.js",
             "$root\resources\app\.next\standalone\server.js",
@@ -165,6 +166,54 @@ jobs:
           Write-Host "App running; user database at $($seeded.FullName) ($([math]::Round($seeded.Length / 1KB)) KB)"
           Get-Process -Name MERAGLYM -ErrorAction SilentlyContinue | Stop-Process -Force
 
+      - name: An update keeps the user's database
+        shell: pwsh
+        run: |
+          # What an update to a version with a new schema looks like: the user's
+          # database lacks a table this build has. Starting the app must bring the
+          # table back, keep the user's rows and keep the old file as a backup
+          # (electron/dbSchema.ts).
+          Get-Process -Name MERAGLYM -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          $root = (Resolve-Path "release\win-unpacked").Path
+          $exe = "$root\MERAGLYM.exe"
+          $sqlite = "$root\resources\app\.next\standalone\node_modules\better-sqlite3" -replace '\\', '/'
+          $db = (Get-ChildItem $env:APPDATA -Recurse -Filter meraglym.db | Select-Object -First 1).FullName
+          $js = Join-Path $env:RUNNER_TEMP "userdb.js"
+          @"
+          const Database = require('$sqlite');
+          const db = new Database(process.argv[2]);
+          const first = 'SELECT description FROM "Node" WHERE id = (SELECT min(id) FROM "Node")';
+          if (process.argv[3] === 'age') {
+            db.exec('DROP TABLE "AdminAuthThrottle"');
+            db.prepare('UPDATE "Node" SET description = ? WHERE id = (SELECT min(id) FROM "Node")').run('kept-by-update');
+          } else {
+            const tables = db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'AdminAuthThrottle'").get().n;
+            const description = db.prepare(first).get().description;
+            console.log('AdminAuthThrottle tables: ' + tables + ', first node description: ' + description);
+            if (tables !== 1 || description !== 'kept-by-update') process.exit(1);
+          }
+          db.close();
+          "@ | Out-File $js -Encoding utf8
+
+          function Invoke-Db([string]$mode) {
+            $env:ELECTRON_RUN_AS_NODE = "1"
+            $p = Start-Process -FilePath $exe -ArgumentList "`"$js`" `"$db`" $mode" -Wait -PassThru -NoNewWindow
+            Remove-Item Env:ELECTRON_RUN_AS_NODE
+            if ($p.ExitCode -ne 0) { throw "userdb.js $mode failed (exit code $($p.ExitCode))" }
+          }
+
+          Invoke-Db "age"
+          $gui = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 40
+          $gui.Refresh()
+          if ($gui.HasExited) { throw "MERAGLYM exited after the schema change (exit code $($gui.ExitCode))" }
+          Get-Process -Name MERAGLYM -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          if (-not (Test-Path "$db.before-update.bak")) { throw "The previous database was not kept as $db.before-update.bak" }
+          Invoke-Db "check"
+          Write-Host "Schema brought up to date, user rows kept, backup at $db.before-update.bak"
+
       - name: Record installer SHA-256
         shell: pwsh
         run: |
@@ -209,6 +258,14 @@ jobs:
           NOTHING ELSE TO INSTALL
             The app is self-contained: no Node.js, Python, PostgreSQL or Docker needed.
             It works offline with its built-in OSINT database.
+
+          UPDATES
+            Install once; after that MERAGLYM updates itself. It checks for a new
+            version on start and every few hours, downloads it in the background
+            and offers "Update and restart": one click installs it and reopens the
+            app with your data kept. Updates > Check for updates checks right away.
+            (Versions before 0.2.0 cannot update themselves: install this one over
+            them once.)
 
           WHERE THINGS GO
             Program: %LOCALAPPDATA%\Programs\meraglym-open-intelligence\
@@ -318,6 +375,8 @@ jobs:
           name: meraglym-windows-installer
           path: |
             release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml
             release/*.zip
             release/SHA256SUMS.txt
           if-no-files-found: error
@@ -334,8 +393,12 @@ jobs:
           TAG: ${{ inputs.release_tag || github.ref_name }}
           TARGET: ${{ inputs.release_sha || github.sha }}
         run: |
-          $files = @(Get-ChildItem release\*.exe, release\*.zip, release\SHA256SUMS.txt)
-          if ($files.Count -ne 3) { throw "Expected the installer, the archive and SHA256SUMS.txt, found: $($files.Name -join ', ')" }
+          # latest.yml and the .blockmap are what installed apps read to update
+          # themselves (electron-updater); without them they never see this release.
+          $files = @(Get-ChildItem release\*.exe, release\*.exe.blockmap, release\latest.yml, release\*.zip, release\SHA256SUMS.txt)
+          if ($files.Count -ne 5) { throw "Expected the installer, its blockmap, latest.yml, the archive and SHA256SUMS.txt, found: $($files.Name -join ', ')" }
+          $exeName = (Get-ChildItem release\*.exe | Select-Object -First 1).Name
+          if (-not (Select-String -Path release\latest.yml -SimpleMatch "path: $exeName" -Quiet)) { throw "latest.yml does not name $exeName" }
           $tags = @(gh api "repos/$env:GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name')
           if ($LASTEXITCODE -ne 0) { throw "Listing releases failed" }
           if ($tags -contains $env:TAG) {

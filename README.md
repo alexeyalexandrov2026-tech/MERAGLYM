@@ -30,7 +30,8 @@ It downloads the latest release from
 [GitHub Releases](https://github.com/alexeyalexandrov2026-tech/MERAGLYM/releases/latest),
 checks the SHA-256 of the archive and of the installer inside it, installs
 MERAGLYM and starts it. If a check fails it stops before installing anything.
-Run the same command again to update. The script is
+From 0.2.0 on the app updates itself (see [Updates](#updates)); running the
+same command again also installs the latest release. The script is
 [`scripts/install-windows.ps1`](scripts/install-windows.ps1); read it before
 running it if you like. CI runs this exact command on a clean Windows machine
 (`.github/workflows/install-script.yml`).
@@ -60,13 +61,31 @@ $s = [scriptblock]::Create((irm https://raw.githubusercontent.com/alexeyalexandr
    ```
 
    The hash must equal the one listed for the `.zip`.
-3. Unzip it and run `MERAGLYM Setup <version>.exe`. If SmartScreen says
+3. Unzip it and run `MERAGLYM-Setup-<version>.exe` (`MERAGLYM Setup <version>.exe`
+   before 0.2.0). If SmartScreen says
    "Windows protected your PC", click **More info** → **Run anyway** (the
    installer is not code-signed).
 
 Installed to `%LOCALAPPDATA%\Programs\meraglym-open-intelligence\`, user data in
 `%APPDATA%\meraglym-open-intelligence\`. Uninstall: Settings → Apps → Installed
 apps → MERAGLYM → Uninstall.
+
+### Updates
+
+From version 0.2.0 MERAGLYM updates itself; install it once, and there is no
+need to reinstall for later versions. On start and every six hours it checks
+[GitHub Releases](https://github.com/alexeyalexandrov2026-tech/MERAGLYM/releases),
+downloads a newer version in the background (only the parts that changed) and
+then asks **Update and restart** / **Later**. One click installs it and reopens
+the app; **Later** installs it the next time you quit. **Updates → Check for
+updates…** in the menu checks right away.
+
+Your database is kept. If the new version changes its structure, the first
+start after the update carries your data over and keeps the previous file as
+`%APPDATA%\meraglym-open-intelligence\meraglym.db.before-update.bak`.
+
+Versions up to 0.1.6 cannot update themselves: install 0.2.0 over them once
+(one command above, or the archive); your data stays.
 
 ### Установка на Windows (по-русски)
 
@@ -79,14 +98,23 @@ irm https://raw.githubusercontent.com/alexeyalexandrov2026-tech/MERAGLYM/main/sc
 
 Команда скачает последнюю версию, проверит SHA-256 архива и установщика,
 установит MERAGLYM для текущего пользователя (права администратора не нужны) и
-запустит программу. Ярлыки появятся на рабочем столе и в меню «Пуск». Повторный
-запуск команды обновляет программу.
+запустит программу. Ярлыки появятся на рабочем столе и в меню «Пуск».
 
 Без командной строки: скачайте архив `MERAGLYM-<версия>-windows-x64.zip` со
 [страницы последнего выпуска](https://github.com/alexeyalexandrov2026-tech/MERAGLYM/releases/latest),
-распакуйте и запустите `MERAGLYM Setup <версия>.exe`. Если Windows покажет
+распакуйте и запустите `MERAGLYM-Setup-<версия>.exe`. Если Windows покажет
 «Система Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в
 любом случае». Удаление: Параметры → Приложения → MERAGLYM → Удалить.
+
+**Обновления.** Начиная с версии 0.2.0 переустанавливать программу не нужно.
+При запуске и раз в шесть часов она сама проверяет новые версии, скачивает
+обновление в фоне и предлагает «Обновить и перезапустить» или «Позже». Одно
+нажатие ставит обновление и открывает программу заново; «Позже» — обновление
+установится при следующем закрытии. Проверить сразу: меню «Обновления» →
+«Проверить обновления…». Ваши данные сохраняются; если в новой версии меняется
+структура базы, прежний файл остаётся рядом как
+`meraglym.db.before-update.bak`. Версии до 0.1.6 включительно обновляться сами
+не умеют: один раз установите 0.2.0 поверх (командой выше или из архива).
 
 ## Web app (development)
 
@@ -205,7 +233,11 @@ npm run deploy:cf    # build and deploy manually
 The desktop build wraps the Next.js standalone server in Electron and ships an
 embedded SQLite database seeded with the OSINT framework tree
 (`public/arf.json`). The database is copied into the user's writable app-data
-directory on first launch.
+directory on first launch. After an update whose schema differs, the server
+process rebuilds it from the new seed with the user's rows before opening it
+(`electron/dbSchema.ts`). Updates come from GitHub Releases through
+`electron-updater` (`electron/main.ts`, `publish` in `electron-builder.yml`);
+`MERAGLYM_DISABLE_UPDATES=1` turns them off.
 
 ### Run in development
 
@@ -232,18 +264,22 @@ The chain (`build:desktop`) runs, in order:
 `build:next` → `assemble:standalone` → `build:electron`, then
 `electron-builder --win`.
 
-The installer is written to `release/MERAGLYM Setup <version>.exe`.
+The installer is written to `release/MERAGLYM-Setup-<version>.exe`, next to
+`latest.yml` and its `.blockmap`, which installed apps read to update.
 
 ### Build the installer via CI
 
 The `Desktop (Windows installer)` GitHub Actions workflow builds the `.exe` on a
 `windows-latest` runner for every pull request that touches the app, then
-installs it from the archive on that runner, searches, starts the app and
-uninstalls it. To publish a release, run it manually (workflow_dispatch) with
-`release_tag` (e.g. `v0.1.4`, matching `version` in `package.json`) and the full
-`release_sha`: it tags that commit, attaches the installer, the install archive
-and `SHA256SUMS.txt`, then downloads the published files and checks their
-hashes. The one-command install above always takes the latest release.
+installs it from the archive on that runner, searches, starts the app, checks
+that a database with an older schema is carried over, and uninstalls it. To
+publish a release, bump `version` in `package.json`, then run the workflow
+manually (workflow_dispatch) with `release_tag` (e.g. `v0.2.0`, matching that
+`version`) and the full `release_sha`: it tags that commit, attaches the
+installer, its `.blockmap`, `latest.yml`, the install archive and
+`SHA256SUMS.txt`, then downloads the published files and checks their hashes.
+Installed apps from 0.2.0 on see the new release within six hours (or at their
+next start) and offer to update; the one-command install takes it as well.
 
 ## Languages and the Russian catalogue
 
