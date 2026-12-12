@@ -315,6 +315,27 @@ def test_error_of_a_reaped_attempt_does_not_count_twice(db, monkeypatch):
     assert error.startswith("WORKER_LOST")
 
 
+def test_error_does_not_reopen_a_job_closed_while_it_ran(db, monkeypatch):
+    """A job set to a final status mid-run (retryCount untouched) stays there when the attempt then fails."""
+    from meraglym.osint.registry import registry
+
+    conn, connect_fn = db
+
+    class ClosedAdapter:
+        region = "GLOBAL"
+
+        async def execute(self, payload):
+            with connect_fn() as other, other.cursor() as cur:
+                cur.execute('UPDATE "Job" SET status = %s, error = %s', ("FAILED", "closed by admin"))
+            raise RuntimeError("tool crashed after the job was closed")
+
+    monkeypatch.setattr(registry, "get_adapter", lambda identifier: ClosedAdapter())
+    job_id = _insert_job(conn, payload={"adapter_identifier": "closed"})
+    assert worker.claim_and_process(conn) is True
+    status, retry_count, error, _, _ = _job(conn, job_id)
+    assert (status, retry_count, error) == ("FAILED", 0, "closed by admin")
+
+
 # --- Provenance, atomic writes and result counts ---------------------------------------------
 
 class _ListAdapter:
@@ -469,3 +490,37 @@ def test_arf_ingest_keeps_same_named_siblings_apart(db, monkeypatch, tmp_path):
             ("SunCalc", "https://suncalc.net/"),
             ("SunCalc", "https://suncalc.org/"),
         ]
+
+
+def test_arf_ingest_unique_name_keeps_to_its_own_url_row(db, monkeypatch, tmp_path):
+    """Once a same-named sibling is gone from arf.json, the one left updates its own row, not the other."""
+    import json
+    from contextlib import contextmanager
+
+    from meraglym.etl import ingest_arf
+
+    conn, connect_fn = db
+
+    @contextmanager
+    def connection():
+        c = connect_fn()
+        try:
+            yield c
+        finally:
+            c.close()
+
+    monkeypatch.setattr(ingest_arf, "get_db_connection", connection)
+    source = tmp_path / "arf.json"
+
+    def run(*urls):
+        children = [{"name": "SunCalc", "url": url, "description": f"run {len(urls)}"} for url in urls]
+        source.write_text(json.dumps({"name": "Root", "children": children}), encoding="utf-8")
+        ingest_arf.run_etl(str(source))
+        return _rows(conn, 'SELECT url, description FROM "Node" WHERE name = %s ORDER BY id', ("SunCalc",))
+
+    assert run("https://suncalc.net/", "https://suncalc.org/") == [
+        ("https://suncalc.net/", "run 2"), ("https://suncalc.org/", "run 2")]
+    # Only .org is left: it updates the .org row, and the .net row stays as it was.
+    for _ in range(2):
+        assert run("https://suncalc.org/") == [
+            ("https://suncalc.net/", "run 2"), ("https://suncalc.org/", "run 1")]

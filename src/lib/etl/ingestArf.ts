@@ -7,8 +7,9 @@ import path from "path";
  * Recursively ingests the OSINT framework tree (arf.json) into the `Node`
  * table, upserting by (name, parentId) so re-running is idempotent. Siblings that
  * share a name (e.g. two "SunCalc" sites) are told apart by their URL, so neither
- * overwrites the other; a node with a unique name keeps matching by name alone,
- * so a changed URL updates it in place. Used both
+ * overwrites the other; a node with a unique name matches the row with its URL
+ * if there is one, else its name alone, so a changed URL updates it in place.
+ * Used both
  * by the desktop seed-database build and by the in-app "refresh sources" route,
  * which removes the need to bundle a Python runtime.
  */
@@ -72,6 +73,7 @@ export interface PrismaNodeClient {
     findFirst(args: {
       where: { name: string; parentId: number | null; url?: string | null };
       select: { id: true };
+      orderBy: { id: "asc" };
     }): Promise<NodeRecord | null>;
     create(args: { data: NodeData }): Promise<NodeRecord>;
     update(args: {
@@ -175,12 +177,14 @@ export async function ingestArf(
     result.total += 1;
     const data = toNodeData(node, parentId);
 
-    const existing = await prisma.node.findFirst({
-      where: keyByUrl
-        ? { name: node.name, parentId, url: data.url }
-        : { name: node.name, parentId },
-      select: { id: true },
-    });
+    // A row with the same URL is this node even when its name is unique here:
+    // the folder may still hold a same-named row a removed sibling left behind,
+    // and that one must stay as it is. Oldest row first, so repeated runs agree.
+    const find = (where: { name: string; parentId: number | null; url?: string | null }) =>
+      prisma.node.findFirst({ where, select: { id: true }, orderBy: { id: "asc" } });
+    const existing =
+      (await find({ name: node.name, parentId, url: data.url })) ??
+      (keyByUrl ? null : await find({ name: node.name, parentId }));
 
     let nodeId: number;
     if (existing) {

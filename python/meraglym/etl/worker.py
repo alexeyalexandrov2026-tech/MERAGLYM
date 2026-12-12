@@ -249,11 +249,14 @@ def process_job(
         else:
             new_status = 'RETRY' if retry_count < max_retries else 'FAILED'
 
+        # Like the COMPLETED update, only while this attempt still owns the job.
+        # PENDING/RETRY are allowed too: the job is still in them if marking it
+        # RUNNING is what failed.
         with conn.cursor() as cur:
             cur.execute('''
                 UPDATE "Job"
                 SET status = %s, error = %s, "updatedAt" = %s, "retryCount" = "retryCount" + 1
-                WHERE id = %s AND "retryCount" = %s
+                WHERE id = %s AND "retryCount" = %s AND status IN ('PENDING', 'RETRY', 'RUNNING')
             ''', (new_status, error_msg, _now(), job_id, retry_count))
             owned = cur.rowcount == 1
         conn.commit()
