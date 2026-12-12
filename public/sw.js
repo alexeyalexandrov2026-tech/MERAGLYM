@@ -4,7 +4,7 @@
 //  - page loads go to the network, and fall back to /offline.html without one;
 //  - /api/* and every non-GET request always go to the network and are never
 //    stored, so job data and admin tokens never land in the cache.
-const VERSION = "v1";
+const VERSION = "v2";
 const CACHE = `meraglym-${VERSION}`;
 const OFFLINE_URL = "/offline.html";
 const PRECACHE = [OFFLINE_URL, "/icons/icon-192.png", "/icons/icon-512.png"];
