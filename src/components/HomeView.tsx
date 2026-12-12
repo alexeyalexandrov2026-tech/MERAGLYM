@@ -103,6 +103,16 @@ export default function HomeView({ categories, stats, onOpenCategory, onSearch }
       <div className="home-legal">
         <strong>{t("home.legalTitle")}:</strong> {t("home.legal")}
       </div>
+
+      <footer className="home-footer">
+        <div>{t("home.copyright")}</div>
+        <div>
+          {t("home.credit")}{" "}
+          <a href="https://github.com/lockfale/OSINT-Framework" target="_blank" rel="noopener noreferrer">
+            github.com/lockfale/OSINT-Framework
+          </a>
+        </div>
+      </footer>
     </div>
   );
 }

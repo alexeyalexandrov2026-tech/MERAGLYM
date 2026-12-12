@@ -1,7 +1,7 @@
 appId: com.meraglym.desktop
 productName: MERAGLYM
 executableName: MERAGLYM
-copyright: MERAGLYM
+copyright: Copyright (c) 2026 MERAGLYM. All rights reserved.
 
 directories:
   output: release
@@ -27,6 +27,13 @@ files:
 extraResources:
   - from: resources/app.db
     to: app.db
+  # License and third-party notices, next to MERAGLYM.exe's resources.
+  - from: LICENSE
+    to: LICENSE.txt
+  - from: NOTICE
+    to: NOTICE.txt
+  - from: build/THIRD_PARTY_LICENSES.txt
+    to: THIRD_PARTY_LICENSES.txt
 
 win:
   target:
