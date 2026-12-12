@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  arfDownloadUrl,
   checkArfSource,
   ingestArf,
   type ArfNode,
@@ -156,6 +157,21 @@ test("a refresh may only download arf.json over https from an allowed host", () 
     }
     process.env.ARF_SOURCE_HOSTS = "mirror.example, raw.githubusercontent.com";
     assert.equal(checkArfSource("https://MIRROR.example/arf.json"), null);
+  } finally {
+    if (saved === undefined) delete process.env.ARF_SOURCE_HOSTS;
+    else process.env.ARF_SOURCE_HOSTS = saved;
+  }
+});
+
+test("the download URL keeps the allowed host whatever the path says", () => {
+  const saved = process.env.ARF_SOURCE_HOSTS;
+  delete process.env.ARF_SOURCE_HOSTS;
+  try {
+    const plain = arfDownloadUrl("https://RAW.githubusercontent.com/lockfale/OSINT-Framework/master/public/arf.json?x=1");
+    assert.equal(plain.href, "https://raw.githubusercontent.com/lockfale/OSINT-Framework/master/public/arf.json?x=1");
+    const sneaky = arfDownloadUrl("https://raw.githubusercontent.com//evil.example/arf.json");
+    assert.equal(sneaky.hostname, "raw.githubusercontent.com");
+    assert.throws(() => arfDownloadUrl("https://evil.example/arf.json"), /source host must be one of/);
   } finally {
     if (saved === undefined) delete process.env.ARF_SOURCE_HOSTS;
     else process.env.ARF_SOURCE_HOSTS = saved;

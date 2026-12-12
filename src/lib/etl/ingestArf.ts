@@ -139,6 +139,26 @@ export function checkArfSource(source: string): string | null {
   return null;
 }
 
+/**
+ * The URL a refresh downloads for `source`, rebuilt so that its host is the
+ * matching entry of allowedArfHosts() rather than text from the request; only
+ * the path and query are taken from `source`. Throws when checkArfSource
+ * rejects it.
+ */
+export function arfDownloadUrl(source: string): URL {
+  const problem = checkArfSource(source);
+  if (problem) throw new Error(problem);
+  const requested = new URL(source);
+  const host = allowedArfHosts().find((h) => h === requested.hostname.toLowerCase());
+  if (!host) throw new Error("source host is not allowed");
+  const url = new URL(`https://${host}/`);
+  // Assigned field by field: resolving the path against the host would let a
+  // path such as "//other.host/x" pick another host.
+  url.pathname = requested.pathname;
+  url.search = requested.search;
+  return url;
+}
+
 function resolveType(node: ArfNode): string {
   if (node.type) return node.type;
   return node.children && node.children.length > 0 ? "folder" : "url";
@@ -175,10 +195,9 @@ export function defaultArfPath(): string {
 
 /** Download `source` with a time limit and a size cap, following no redirects. */
 async function downloadArf(source: string): Promise<string> {
-  const problem = checkArfSource(source);
-  if (problem) throw new Error(problem);
+  const url = arfDownloadUrl(source);
   // A redirect could lead off the allowed hosts, so it is an error.
-  const res = await fetch(source, { redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) {
     throw new Error(`Failed to download arf.json: ${res.status} ${res.statusText}`);
   }
