@@ -51,6 +51,11 @@ services:
       DATABASE_URL: *database-url
       # At least 16 characters; without it, job creation and /api/refresh are disabled.
       JOBS_ADMIN_TOKEN: ${JOBS_ADMIN_TOKEN:-}
+      # "token" (default) or "supabase"; see README.md, OSINT jobs.
+      AUTH_MODE: ${AUTH_MODE:-token}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+      AUTH_BOOTSTRAP_ADMIN_EMAIL: ${AUTH_BOOTSTRAP_ADMIN_EMAIL:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -63,6 +68,8 @@ services:
     container_name: meraglym-worker
     environment:
       DATABASE_URL: *database-url
+      DATA_RETENTION_DAYS: ${DATA_RETENTION_DAYS:-180}
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-730}
     depends_on:
       migrate:
         condition: service_completed_successfully

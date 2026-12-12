@@ -337,15 +337,43 @@ npm run i18n:ru -- merge todo.tsv done.tsv
 The **Jobs** panel queues OSINT adapter runs for the Python worker
 (`python -m meraglym.etl.worker`), which polls the `Job` table.
 
-- `POST /api/jobs` with header `x-admin-token: <JOBS_ADMIN_TOKEN>` and body
-  `{"adapter": "<identifier>", "target": "<value>"}` creates a `PENDING` job.
-  Adapters and input validation live in `src/lib/jobAdapters.ts`.
-- `GET /api/jobs` lists the latest 50 jobs; targets, results and errors are
-  only returned with a valid admin token.
-- `JOBS_ADMIN_TOKEN` (>= 16 chars) is a Worker secret; without it job creation
-  is disabled (503). Rate limits: `JOBS_RATE_PER_MINUTE` (default 10, global)
-  and `JOBS_MAX_QUEUED` (default 50). Repeated wrong tokens are locked out for
-  10 minutes per client IP.
+Every job belongs to a **case**: an investigation with a title and the legal
+basis for collecting data about its subject. Who queued a job, who opened its
+result, and every change to cases and accounts is written to the `AuditLog`
+table. Personal data is deleted after `DATA_RETENTION_DAYS` (see
+`python/README.md`).
+
+**Sign-in** (`AUTH_MODE`):
+
+- `token` (default; always in the desktop app): one shared admin token,
+  `JOBS_ADMIN_TOKEN` (>= 16 chars), sent as `x-admin-token`, acts as ADMIN.
+  Without it the jobs API is disabled (503). Repeated wrong tokens are locked
+  out for 10 minutes per client IP.
+- `supabase`: people sign in with Supabase Auth (email and password, or an
+  email link) in the Jobs panel. Set `SUPABASE_URL` and
+  `SUPABASE_PUBLISHABLE_KEY` (the public anon/publishable key) on the server,
+  and `AUTH_BOOTSTRAP_ADMIN_EMAIL` for the first administrator. Turn on email
+  confirmation in the Supabase project. A new account is a VIEWER (catalog
+  only); an ADMIN makes it an ANALYST (own cases and jobs) or ADMIN in the
+  Users list. The admin token is not accepted in this mode.
+
+API:
+
+- `POST /api/cases` `{"title", "legalBasis"}` opens a case (ANALYST);
+  `GET /api/cases` lists your cases (all for ADMIN);
+  `PATCH /api/cases/<id>` `{"status": "CLOSED" | "OPEN"}`.
+- `POST /api/jobs` `{"adapter": "<identifier>", "target": "<value>", "caseId": <id>}`
+  creates a `PENDING` job in an open case of yours (with the admin token
+  `caseId` may be left out). Adapters and input validation live in
+  `src/lib/jobAdapters.ts`. Rate limits: `JOBS_RATE_PER_MINUTE` (default 10,
+  global) and `JOBS_MAX_QUEUED` (default 50).
+- `GET /api/jobs` returns `{"counts": {...}, "jobs": [...]}`: counts by status
+  for everyone; for an ANALYST or ADMIN also the latest 50 jobs they may see,
+  without results (`jobs` is `null` otherwise).
+- `GET /api/jobs/<id>` returns one job with its result and logs the read.
+- `GET/PATCH /api/admin/users` (ADMIN): roles and blocking.
+- `DELETE /api/entities/<id>` (ADMIN) erases an entity with its observations.
+- `POST /api/refresh` (ADMIN) reloads the catalog tree.
 
 ## Intelligence layer (Python)
 
