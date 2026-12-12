@@ -51,6 +51,9 @@ uv run python scripts/manual/e2e_smoke.py
 | `WORKER_HEARTBEAT_INTERVAL` | `30` | Seconds between heartbeats that refresh a RUNNING job's `updatedAt`. |
 | `WORKER_STALE_AFTER` | `300` | A RUNNING job with no heartbeat for this long is treated as lost: it goes back to `RETRY` (counted as an attempt) or to `FAILED` once retries are used up, with a `WORKER_LOST:` error. Keep it well above the heartbeat interval. |
 | `WORKER_REAP_INTERVAL` | `30` | Seconds between checks for lost RUNNING jobs. |
+| `DATA_RETENTION_DAYS` | `180` | Finished jobs (COMPLETED/FAILED) created longer ago lose their `payload` (the target), `result` and `error`; observations recorded longer ago are deleted, and so are entities left without observations that were not updated within the period. `0` turns this off. |
+| `AUDIT_RETENTION_DAYS` | `730` | Audit-log entries older than this are deleted. `0` turns this off. |
+| `WORKER_PURGE_INTERVAL` | `3600` | Seconds between retention passes (`purge_expired`); the first runs when the worker starts. `0` turns the pass off. |
 
 When upgrading, restart every worker at once: a worker without heartbeats
 running a job longer than `WORKER_STALE_AFTER` would have that job reaped by an

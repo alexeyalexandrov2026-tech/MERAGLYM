@@ -1,19 +1,26 @@
 import React from "react";
 import { useI18n } from "@/lib/i18nContext";
+import type { Me } from "@/lib/clientAuth";
+import { hasRole } from "@/lib/roles";
 
 interface NavigationProps {
   currentView: string;
   onViewChange: (view: string) => void;
+  me: Me | null;
 }
 
-export default function Navigation({ currentView, onViewChange }: NavigationProps) {
+export default function Navigation({ currentView, onViewChange, me }: NavigationProps) {
   const { t } = useI18n();
+  const user = me?.user ?? null;
+  const analyst = me?.mode === "token" || hasRole(user?.role, "ANALYST");
 
   const navItems = [
     { id: "overview", label: t("nav.overview") },
     { id: "osint", label: t("nav.osint") },
     { id: "search", label: t("nav.search") },
     { id: "jobs", label: t("nav.jobs") },
+    ...(analyst ? [{ id: "cases", label: t("nav.cases") }] : []),
+    ...(me?.mode === "supabase" && user?.role === "ADMIN" ? [{ id: "users", label: t("nav.users") }] : []),
   ];
 
   return (
@@ -83,6 +90,30 @@ export default function Navigation({ currentView, onViewChange }: NavigationProp
           </div>
         );
       })}
+
+      {/* Signed-in user: role initial, email and role on hover. */}
+      {user && (
+        <div
+          title={`${user.email} · ${user.role}`}
+          aria-label={`${user.email} · ${user.role}`}
+          style={{
+            marginTop: "auto",
+            marginBottom: "16px",
+            width: "40px",
+            height: "40px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: "50%",
+            border: "1px solid var(--border-highlight)",
+            color: "var(--text-accent)",
+            fontFamily: "var(--font-mono)",
+            fontSize: "11px",
+          }}
+        >
+          {user.role.slice(0, 2)}
+        </div>
+      )}
     </div>
   );
 }

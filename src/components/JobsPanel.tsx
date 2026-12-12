@@ -4,14 +4,18 @@ import React, { useState, useEffect, useCallback } from "react";
 import type { Job } from "@prisma/client";
 import { useI18n } from "@/lib/i18nContext";
 import { JOB_ADAPTERS, findAdapter } from "@/lib/jobAdapters";
+import { authHeaders, storeToken, storedToken, type Me } from "@/lib/clientAuth";
+import { hasRole } from "@/lib/roles";
+import type { CaseRow } from "./CasesPanel";
+import { buttonStyle, inputStyle, mono } from "./panelStyles";
 
 type JobRow = Omit<Job, "payload" | "result"> & {
   payload: unknown;
   result: unknown;
-  redacted?: boolean;
+  case?: { id: number; title: string; status: string } | null;
 };
 
-const TOKEN_KEY = "meraglym.jobsAdminToken";
+type JobsResponse = JobRow[] | { redacted: true; counts: Record<string, number> };
 
 /** Russian wording of the worker-host requirements listed in jobAdapters.ts. */
 const REQUIRES_RU: Record<string, string> = {
@@ -20,25 +24,6 @@ const REQUIRES_RU: Record<string, string> = {
   "ETH: ETHERSCAN_API_KEY": "ETH: ETHERSCAN_API_KEY",
   "public IPs disabled by default": "публичные IP по умолчанию отключены",
   "OPENCTI_URL + OPENCTI_TOKEN": "OPENCTI_URL + OPENCTI_TOKEN",
-};
-
-const mono: React.CSSProperties = { fontFamily: "var(--font-mono)" };
-const inputStyle: React.CSSProperties = {
-  ...mono,
-  background: "var(--bg-panel)",
-  border: "1px solid var(--border-primary)",
-  color: "var(--text-primary)",
-  padding: "6px 8px",
-  fontSize: "12px",
-};
-const buttonStyle: React.CSSProperties = {
-  ...mono,
-  background: "transparent",
-  border: "1px solid var(--border-highlight)",
-  color: "var(--text-accent)",
-  padding: "6px 12px",
-  fontSize: "12px",
-  cursor: "pointer",
 };
 
 function describeTarget(payload: unknown): string | null {
@@ -73,47 +58,79 @@ function resultSummary(result: unknown): ResultSummary {
   };
 }
 
-export default function JobsPanel() {
+/**
+ * Queue OSINT jobs and read their results. In AUTH_MODE=supabase the job is
+ * filed under one of the user's open cases; in AUTH_MODE=token (Docker,
+ * desktop) the admin token is typed here and the case is optional.
+ */
+export default function JobsPanel({ me, onAuthChange }: { me: Me | null; onAuthChange?: () => void }) {
   const { t, locale } = useI18n();
+  const mode = me?.mode;
+  const tokenMode = mode === "token";
+  const canQueue = tokenMode || hasRole(me?.user?.role, "ANALYST");
   const [jobs, setJobs] = useState<JobRow[]>([]);
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
   const [loading, setLoading] = useState(true);
   const [token, setToken] = useState("");
   const [tokenInvalid, setTokenInvalid] = useState(false);
+  const [cases, setCases] = useState<CaseRow[]>([]);
+  const [caseId, setCaseId] = useState<string>("");
   const [adapterId, setAdapterId] = useState<string>(JOB_ADAPTERS[0].id);
   const [target, setTarget] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [details, setDetails] = useState<Record<number, unknown[] | string>>({});
 
   const adapter = findAdapter(adapterId) ?? JOB_ADAPTERS[0];
 
   const fetchJobs = useCallback(async () => {
     try {
-      const stored = typeof window !== "undefined" ? window.sessionStorage.getItem(TOKEN_KEY) : null;
-      const res = await fetch("/api/jobs", {
-        headers: stored ? { "x-admin-token": stored } : undefined,
-        cache: "no-store",
-      });
+      const headers = authHeaders(mode);
+      const res = await fetch("/api/jobs", { headers, cache: "no-store" });
       if (res.ok) {
-        const auth = res.headers.get("x-admin-auth");
-        setTokenInvalid(Boolean(stored) && (auth === "invalid" || auth === "locked"));
-        const data = await res.json();
-        setJobs(data);
+        const auth = res.headers.get("x-auth");
+        setTokenInvalid(Boolean(headers["x-admin-token"]) && (auth === "invalid" || auth === "locked"));
+        const data = (await res.json()) as JobsResponse;
+        if (Array.isArray(data)) {
+          setJobs(data);
+          setCounts(null);
+        } else {
+          setJobs([]);
+          setCounts(data.counts);
+        }
       }
     } catch (err) {
       console.error("Failed to fetch jobs", err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [mode]);
+
+  const fetchCases = useCallback(async () => {
+    if (!canQueue) return;
+    try {
+      const res = await fetch("/api/cases?status=OPEN", { headers: authHeaders(mode), cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as CaseRow[];
+        setCases(data);
+        setCaseId((current) => (current && data.some((c) => String(c.id) === current) ? current : ""));
+      } else {
+        setCases([]);
+      }
+    } catch {
+      setCases([]);
+    }
+  }, [canQueue, mode]);
 
   useEffect(() => {
     // Defer the initial work to a timer callback so state updates never
     // happen synchronously inside the effect body (react-hooks/set-state-in-effect).
     const initial = setTimeout(() => {
-      const stored = window.sessionStorage.getItem(TOKEN_KEY);
+      const stored = storedToken();
       if (stored) setToken(stored);
       void fetchJobs();
+      void fetchCases();
     }, 0);
     const interval = setInterval(() => {
       void fetchJobs();
@@ -122,12 +139,11 @@ export default function JobsPanel() {
       clearTimeout(initial);
       clearInterval(interval);
     };
-  }, [fetchJobs]);
+  }, [fetchJobs, fetchCases]);
 
   const saveToken = (value: string) => {
     setToken(value);
-    if (value) window.sessionStorage.setItem(TOKEN_KEY, value);
-    else window.sessionStorage.removeItem(TOKEN_KEY);
+    storeToken(value);
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -137,8 +153,8 @@ export default function JobsPanel() {
     try {
       const res = await fetch("/api/jobs", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-admin-token": token },
-        body: JSON.stringify({ adapter: adapterId, target }),
+        headers: { "content-type": "application/json", ...authHeaders(mode) },
+        body: JSON.stringify({ adapter: adapterId, target, ...(caseId ? { caseId: Number(caseId) } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
@@ -155,6 +171,24 @@ export default function JobsPanel() {
     }
   };
 
+  /** Load one job's observations; the server records the view in the audit log. */
+  const toggleResults = async (id: number) => {
+    if (expanded === id) {
+      setExpanded(null);
+      return;
+    }
+    setExpanded(id);
+    if (details[id]) return;
+    try {
+      const res = await fetch(`/api/jobs/${id}`, { headers: authHeaders(mode), cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      const observations = (data?.result as { observations?: unknown[] } | null)?.observations;
+      setDetails((d) => ({ ...d, [id]: res.ok && Array.isArray(observations) ? observations : t("jobsPanel.loadFailed") }));
+    } catch {
+      setDetails((d) => ({ ...d, [id]: t("jobsPanel.loadFailed") }));
+    }
+  };
+
   const getStatusColor = (status: string) => {
     switch (status) {
       case "COMPLETED": return "var(--text-accent)";
@@ -168,7 +202,7 @@ export default function JobsPanel() {
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "40px", overflowY: "auto" }}>
       <p style={{ margin: "0 0 16px", color: "var(--text-secondary)", fontSize: "13px", lineHeight: 1.5, maxWidth: "720px" }}>
-        {t("jobsPanel.adminNote")}
+        {t("jobsPanel.adminNote")} {tokenMode ? t("jobsPanel.tokenNote") : !canQueue ? t("jobsPanel.signInNote") : null}
       </p>
       <form
         onSubmit={submit}
@@ -196,18 +230,41 @@ export default function JobsPanel() {
               </option>
             ))}
           </select>
-          <input
-            type="password"
-            value={token}
-            onChange={(e) => saveToken(e.target.value)}
-            placeholder={t("jobsPanel.token")}
-            autoComplete="off"
-            style={{ ...inputStyle, width: "220px" }}
-            aria-label={t("jobsPanel.token")}
-            aria-invalid={tokenInvalid}
-            title={tokenInvalid ? t("jobsPanel.tokenInvalid") : undefined}
-          />
-          {tokenInvalid && <span style={{ color: "#ff5555", fontSize: "0.75rem" }}>{t("jobsPanel.tokenInvalid")}</span>}
+          {tokenMode && (
+            <>
+              <input
+                type="password"
+                value={token}
+                onChange={(e) => saveToken(e.target.value)}
+                onBlur={() => { void fetchCases(); onAuthChange?.(); }}
+                placeholder={t("jobsPanel.token")}
+                autoComplete="off"
+                style={{ ...inputStyle, width: "220px" }}
+                aria-label={t("jobsPanel.token")}
+                aria-invalid={tokenInvalid}
+                title={tokenInvalid ? t("jobsPanel.tokenInvalid") : undefined}
+              />
+              {tokenInvalid && <span style={{ color: "#ff5555", fontSize: "0.75rem" }}>{t("jobsPanel.tokenInvalid")}</span>}
+            </>
+          )}
+          {canQueue && (
+            <select
+              value={caseId}
+              onChange={(e) => setCaseId(e.target.value)}
+              style={{ ...inputStyle, minWidth: "240px" }}
+              aria-label={t("jobsPanel.case")}
+            >
+              <option value="">{tokenMode ? t("jobsPanel.noCase") : t("jobsPanel.pickCase")}</option>
+              {cases.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  #{c.id} {c.title}
+                </option>
+              ))}
+            </select>
+          )}
+          {canQueue && !tokenMode && cases.length === 0 && (
+            <span style={{ ...mono, fontSize: "11px", color: "var(--text-secondary)" }}>{t("jobsPanel.noOpenCases")}</span>
+          )}
         </div>
         {adapter.input === "stix" ? (
           <textarea
@@ -228,7 +285,11 @@ export default function JobsPanel() {
           />
         )}
         <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap" }}>
-          <button type="submit" disabled={submitting || !target || !token} style={buttonStyle}>
+          <button
+            type="submit"
+            disabled={submitting || !target || (tokenMode ? !token : !canQueue || !caseId)}
+            style={buttonStyle}
+          >
             {submitting ? t("jobsPanel.submitting") : t("jobsPanel.submit")}
           </button>
           {adapter.requires && (
@@ -256,12 +317,22 @@ export default function JobsPanel() {
         </button>
       </div>
 
+      {counts && (
+        <div style={{ ...mono, fontSize: "12px", color: "var(--text-secondary)", marginBottom: "16px", display: "flex", gap: "16px", flexWrap: "wrap" }}>
+          <span style={{ color: "var(--text-accent)" }}>{t("jobsPanel.counts")}</span>
+          {Object.entries(counts).map(([status, n]) => (
+            <span key={status}>{status}: {n}</span>
+          ))}
+          <span>{t("jobsPanel.redacted")}</span>
+        </div>
+      )}
+
       <div style={{ flex: 1 }}>
         {loading && jobs.length === 0 && (
           <div style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>{t("jobsPanel.loading")}</div>
         )}
 
-        {!loading && jobs.length === 0 && (
+        {!loading && !counts && jobs.length === 0 && (
           <div style={{ color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>{t("jobsPanel.noJobs")}</div>
         )}
 
@@ -295,6 +366,11 @@ export default function JobsPanel() {
                     <span style={{ fontSize: "12px", fontFamily: "var(--font-mono)", color: "var(--text-secondary)" }}>
                       {t("jobsPanel.id")} {job.id}
                     </span>
+                    {job.case && (
+                      <span style={{ ...mono, fontSize: "12px", color: "var(--text-secondary)" }}>
+                        {t("jobsPanel.case")}: #{job.case.id} {job.case.title}
+                      </span>
+                    )}
                   </div>
                   <div style={{
                     color: getStatusColor(job.status),
@@ -327,12 +403,12 @@ export default function JobsPanel() {
                   </div>
                 )}
 
-                {job.status === "COMPLETED" && summary.observations.length > 0 && (
+                {job.status === "COMPLETED" && (summary.count ?? 0) > 0 && (
                   <div style={{ marginTop: "10px" }}>
-                    <button onClick={() => setExpanded(isOpen ? null : job.id)} style={{ ...buttonStyle, padding: "3px 8px" }}>
+                    <button onClick={() => void toggleResults(job.id)} style={{ ...buttonStyle, padding: "3px 8px" }}>
                       {isOpen ? t("jobsPanel.hide") : t("jobsPanel.show")}
                     </button>
-                    {isOpen && (
+                    {isOpen && details[job.id] !== undefined && (
                       <pre style={{
                         ...mono,
                         marginTop: "8px",
@@ -343,15 +419,11 @@ export default function JobsPanel() {
                         whiteSpace: "pre-wrap",
                         wordBreak: "break-all",
                       }}>
-                        {JSON.stringify(summary.observations, null, 2)}
+                        {typeof details[job.id] === "string"
+                          ? (details[job.id] as string)
+                          : JSON.stringify(details[job.id], null, 2)}
                       </pre>
                     )}
-                  </div>
-                )}
-
-                {job.redacted && (
-                  <div style={{ ...mono, marginTop: "8px", fontSize: "11px", color: "var(--text-secondary)" }}>
-                    {t("jobsPanel.redacted")}
                   </div>
                 )}
 

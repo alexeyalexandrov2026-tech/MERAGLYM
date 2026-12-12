@@ -24,6 +24,12 @@ ADAPTER_TIMEOUT = float(os.environ.get("WORKER_ADAPTER_TIMEOUT", "1200"))
 HEARTBEAT_INTERVAL = float(os.environ.get("WORKER_HEARTBEAT_INTERVAL", "30"))
 STALE_AFTER = float(os.environ.get("WORKER_STALE_AFTER", "300"))
 REAP_INTERVAL = float(os.environ.get("WORKER_REAP_INTERVAL", "30"))
+# Retention (purge_expired). Personal data in finished jobs, observations and
+# orphaned entities is kept DATA_RETENTION_DAYS; audit entries
+# AUDIT_RETENTION_DAYS. 0 or less turns that part off.
+DATA_RETENTION_DAYS = float(os.environ.get("DATA_RETENTION_DAYS", "180"))
+AUDIT_RETENTION_DAYS = float(os.environ.get("AUDIT_RETENTION_DAYS", "730"))
+PURGE_INTERVAL = float(os.environ.get("WORKER_PURGE_INTERVAL", "3600"))
 
 WORKER_LOST_ERROR = "WORKER_LOST: the job stopped reporting progress while RUNNING (worker crashed or was restarted)."
 
@@ -289,6 +295,66 @@ def reap_stale_jobs(conn, stale_after: float | None = None) -> int:
     return len(reaped)
 
 
+def purge_expired(
+    conn,
+    data_retention_days: float | None = None,
+    audit_retention_days: float | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """Delete or clear personal data past its retention period, in one transaction.
+
+    - Jobs created more than ``data_retention_days`` ago that have finished
+      (COMPLETED or FAILED) keep their row (status, times, case, who queued it)
+      but lose "payload" (the target), "result" and "error".
+    - Observations recorded before then are deleted, and so are entities left
+      with no observation that were last updated before then. An entity a
+      running job has just resolved again has a fresh "updatedAt" and stays.
+    - Audit entries older than ``audit_retention_days`` are deleted.
+
+    Returns the number of rows touched per kind.
+    """
+    data_days = DATA_RETENTION_DAYS if data_retention_days is None else data_retention_days
+    audit_days = AUDIT_RETENTION_DAYS if audit_retention_days is None else audit_retention_days
+    now = now or _now()
+    counts = {"jobs": 0, "observations": 0, "entities": 0, "audit": 0}
+    with conn.cursor() as cur:
+        if data_days > 0:
+            cutoff = now - timedelta(days=data_days)
+            cur.execute(
+                '''
+                UPDATE "Job"
+                SET payload = NULL, result = NULL, error = NULL, "updatedAt" = %s
+                WHERE "createdAt" < %s
+                  AND status IN ('COMPLETED', 'FAILED')
+                  AND (payload IS NOT NULL OR result IS NOT NULL OR error IS NOT NULL)
+                ''',
+                (now, cutoff),
+            )
+            counts["jobs"] = cur.rowcount
+            cur.execute('DELETE FROM "Observation" WHERE "createdAt" < %s', (cutoff,))
+            counts["observations"] = cur.rowcount
+            cur.execute(
+                '''
+                DELETE FROM "Entity" e
+                WHERE e."updatedAt" < %s
+                  AND NOT EXISTS (SELECT 1 FROM "Observation" o WHERE o."entityId" = e.id)
+                ''',
+                (cutoff,),
+            )
+            counts["entities"] = cur.rowcount
+        if audit_days > 0:
+            cur.execute('DELETE FROM "AuditLog" WHERE "createdAt" < %s', (now - timedelta(days=audit_days),))
+            counts["audit"] = cur.rowcount
+    conn.commit()
+    if any(counts.values()):
+        print(
+            "Retention: cleared {jobs} job(s), deleted {observations} observation(s), "
+            "{entities} entit(y/ies) and {audit} audit entr(y/ies).".format(**counts),
+            flush=True,
+        )
+    return counts
+
+
 def claim_and_process(conn, heartbeat_connect: Callable[[], "psycopg.Connection"] | None = None) -> bool:
     """Claim the oldest runnable job (if any) and process it. Returns True if a job ran."""
     with conn.cursor() as cur:
@@ -327,6 +393,7 @@ def poll_jobs():
     conn = None
     backoff = 5
     last_reap = float("-inf")
+    last_purge = float("-inf")
     while True:
         try:
             if conn is None or conn.closed:
@@ -336,6 +403,9 @@ def poll_jobs():
             if time.monotonic() - last_reap >= REAP_INTERVAL:
                 reap_stale_jobs(conn)
                 last_reap = time.monotonic()
+            if PURGE_INTERVAL > 0 and time.monotonic() - last_purge >= PURGE_INTERVAL:
+                last_purge = time.monotonic()  # a failing purge waits a full interval, not every poll
+                purge_expired(conn)
             if claim_and_process(conn, heartbeat_connect=connect):
                 continue  # immediately look for the next job
         except (psycopg.OperationalError, psycopg.InterfaceError) as e:

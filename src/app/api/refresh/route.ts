@@ -1,27 +1,20 @@
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 import { ingestArf, type PrismaNodeClient } from "@/lib/etl/ingestArf";
-import { checkAdminRateLimited } from "@/lib/jobsAuth";
+import { requireRole } from "@/lib/auth";
+import { writeAudit } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Re-ingest the OSINT framework tree into the database (admin only: same
- * JOBS_ADMIN_TOKEN as /api/jobs, header `x-admin-token`). Defaults to the
- * bundled snapshot (public/arf.json); `?source=<https URL>` overrides it.
+ * Re-ingest the OSINT framework tree into the database (ADMIN; in
+ * AUTH_MODE=token the JOBS_ADMIN_TOKEN, header `x-admin-token`). Defaults to
+ * the bundled snapshot (public/arf.json); `?source=<https URL>` overrides it.
  * Local file paths are not accepted from the network.
  */
 export async function POST(request: Request) {
-  const auth = await checkAdminRateLimited(request);
-  if (auth === "disabled") {
-    return NextResponse.json({ error: "Refresh is disabled (JOBS_ADMIN_TOKEN not configured)" }, { status: 503 });
-  }
-  if (auth === "locked") {
-    return NextResponse.json({ error: "Too many failed attempts, try again later" }, { status: 429 });
-  }
-  if (auth !== "ok") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const gate = await requireRole(request, "ADMIN");
+  if (!gate.ok) return gate.response;
   try {
     const url = new URL(request.url);
     const source = url.searchParams.get("source") ?? undefined;
@@ -30,6 +23,10 @@ export async function POST(request: Request) {
     }
 
     const prisma = await getPrisma();
+    await writeAudit(prisma, gate.principal, request, {
+      action: "catalog.refresh",
+      details: { source: source ?? "bundled" },
+    });
     const result = await ingestArf(prisma as unknown as PrismaNodeClient, {
       source,
     });

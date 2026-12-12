@@ -1,7 +1,8 @@
 // SQLite variant of the MERAGLYM schema, used by the self-contained desktop
 // build (embedded local database). It mirrors prisma/schema.prisma model-for-
-// model. Two differences are required because SQLite has no native ENUM type:
-//   - the Region / SourceHealth enums are represented as String columns
+// model. These differences are required because SQLite has no native ENUM or UUID type:
+//   - the Region / SourceHealth / UserRole / CaseStatus enums are String columns
+//     (and @db.Uuid ids are plain String)
 //   - the generated client is emitted to a separate output directory
 // Keep this file in sync with prisma/schema.prisma when models change.
 
@@ -55,8 +56,66 @@ model Job {
   maxRetries  Int       @default(3)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+  createdById String?
+  createdBy   AppUser?  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  caseId      Int?
+  case        Case?     @relation(fields: [caseId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
+  @@index([createdById])
+  @@index([caseId])
+}
+
+// NOTE: UserRole and CaseStatus are Postgres enums in the primary schema and
+// String columns here; ids that are @db.Uuid there are plain String here.
+model AppUser {
+  id         String    @id
+  email      String
+  role       String    @default("VIEWER") // UserRole enum value
+  isActive   Boolean   @default(true)
+  lastSeenAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  cases Case[]
+  jobs  Job[]
+
+  @@index([email])
+}
+
+model Case {
+  id         Int       @id @default(autoincrement())
+  title      String
+  legalBasis String
+  ownerId    String
+  owner      AppUser   @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  status     String    @default("OPEN") // CaseStatus enum value
+  closedAt   DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  jobs Job[]
+
+  @@index([ownerId, status])
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  createdAt  DateTime @default(now())
+  actorId    String?
+  actorEmail String?
+  actorRole  String?
+  action     String
+  objectType String?
+  objectId   String?
+  caseId     Int?
+  ip         String?
+  details    Json?
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([caseId])
+  @@index([action, createdAt])
 }
 
 // NOTE: Region and SourceHealth are Postgres enums in the primary schema.

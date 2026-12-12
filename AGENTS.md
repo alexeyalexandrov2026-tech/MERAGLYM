@@ -37,6 +37,15 @@ results in `Entity` and `Job.result`.
   upserts on that key. An adapter that emits an ambiguous type such as `Person`
   must put a record-unique part in `value` (see `mvd.py`, which appends the card
   path), or two different people with the same name become one entity.
+- **Access control.** Every protected route calls `requireRole(request, "<ROLE>")`
+  (`src/lib/auth.ts`); ownership and validation rules are pure functions in
+  `src/lib/roles.ts` (tested in `tests/roles.test.ts`). Anything that changes
+  or reveals personal data writes an `AuditLog` entry with `writeAudit`, in the
+  same transaction as the change where there is one. Audit entries name
+  objects by id; do not put targets or results in them.
+- **Retention.** `purge_expired` (worker) clears finished jobs' payload/result/
+  error after `DATA_RETENTION_DAYS` and deletes old observations, orphaned
+  entities and audit entries. New tables holding personal data need a rule there.
 - **Lost jobs are reaped.** A RUNNING job heartbeats while its worker is alive;
   without a heartbeat for `WORKER_STALE_AFTER` seconds it returns to `RETRY` or
   `FAILED` (`reap_stale_jobs`). Settings are in `python/README.md`.
