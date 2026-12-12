@@ -39,11 +39,33 @@ test("the global cap locks out guesses spread over forged addresses", () => {
   assert.equal(checkAdmin(fresh), "locked");
 });
 
-test("read-only checks never count failures", () => {
+test("read-only failures never lock the admin out of POST", () => {
   for (let i = 0; i < 20; i++) {
     assert.equal(checkAdmin(request({ "x-admin-token": "wrong-token-123456" }), { countFailures: false }), "invalid");
   }
   assert.equal(checkAdmin(request({ "x-admin-token": TOKEN })), "ok");
+});
+
+test("read-only checks stop comparing tokens after too many wrong ones", () => {
+  const read = { countFailures: false };
+  for (let i = 0; i < 30; i++) {
+    assert.equal(checkAdmin(request({ "x-admin-token": "wrong-token-123456" }), read), "invalid");
+  }
+  // Even the right token is no longer compared on GET for this client...
+  assert.equal(checkAdmin(request({ "x-admin-token": TOKEN }), read), "locked");
+  // ...but POST and other clients are unaffected.
+  assert.equal(checkAdmin(request({ "x-admin-token": TOKEN })), "ok");
+  assert.equal(checkAdmin(request({ "x-forwarded-for": "10.0.0.8", "x-admin-token": TOKEN }), read), "ok");
+});
+
+test("read-only guesses spread over forged addresses hit the global cap, not POST", () => {
+  const read = { countFailures: false };
+  for (let i = 0; i < 1000; i++) {
+    const r = request({ "x-forwarded-for": `10.2.${Math.floor(i / 250)}.${i % 250}`, "x-admin-token": "wrong-token-123456" });
+    assert.equal(checkAdmin(r, read), "invalid");
+  }
+  assert.equal(checkAdmin(request({ "x-forwarded-for": "10.9.9.9", "x-admin-token": TOKEN }), read), "locked");
+  assert.equal(checkAdmin(request({ "x-forwarded-for": "10.9.9.9", "x-admin-token": TOKEN })), "ok");
 });
 
 test("a short or missing JOBS_ADMIN_TOKEN disables job creation", () => {

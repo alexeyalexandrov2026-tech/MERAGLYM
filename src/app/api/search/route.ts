@@ -8,9 +8,11 @@ import { hasCyrillic, localizeNode, translateText } from "@/lib/osintI18n";
 // Upper bound on candidate rows fetched before ranking (the whole OSINT tree is
 // ~1.4k nodes, so this only guards against pathological queries).
 const MAX_CANDIDATES = 2000;
+/** Longer queries are cut to this many characters before searching. */
+const MAX_QUERY_LENGTH = 200;
 
 export async function GET(request: NextRequest) {
-  const query = request.nextUrl.searchParams.get("q") ?? "";
+  const query = (request.nextUrl.searchParams.get("q") ?? "").slice(0, MAX_QUERY_LENGTH);
   const locale = parseLocale(request.nextUrl.searchParams.get("lang")) ?? "en";
   const terms = toSearchTerms(query);
 

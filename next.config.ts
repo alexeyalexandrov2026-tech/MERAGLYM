@@ -17,16 +17,33 @@ const sqliteRuntimeFiles = [
 ];
 
 // Baseline security headers for every response (web, Docker and desktop).
-// The CSP only restricts framing, plugins and <base>: a full script policy
-// would need per-request nonces for Next's inline scripts. No HSTS here: the
-// desktop app is served over plain http://127.0.0.1, and Cloudflare handles
-// HTTPS for the web deploy.
+// Every resource comes from the app itself (next/font self-hosts the fonts), so
+// the CSP allows only 'self'. Scripts and styles keep 'unsafe-inline' because
+// Next.js inlines its bootstrap scripts; a stricter policy would need
+// per-request nonces, which would make every page dynamic.
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
 const securityHeaders = [
-  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
+  { key: "Content-Security-Policy", value: contentSecurityPolicy },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  // HTTPS only for a year, web builds only: the desktop app is served over
+  // plain http://127.0.0.1, where browsers ignore the header anyway. No
+  // includeSubDomains, so other sites under the same domain are not affected.
+  ...(isDesktop ? [] : [{ key: "Strict-Transport-Security", value: "max-age=31536000" }]),
 ];
 
 const nextConfig: NextConfig = {

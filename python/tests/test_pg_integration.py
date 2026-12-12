@@ -22,6 +22,30 @@ TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_URL is not set")
 
 DDL = '''
+CREATE TABLE "Node" (
+    id SERIAL PRIMARY KEY,
+    "parentId" INTEGER REFERENCES "Node"(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    url TEXT,
+    description TEXT,
+    status TEXT,
+    pricing TEXT,
+    "bestFor" TEXT,
+    input TEXT,
+    output TEXT,
+    opsec TEXT,
+    "opsecNote" TEXT,
+    "localInstall" BOOLEAN,
+    "googleDork" BOOLEAN,
+    registration BOOLEAN,
+    "editUrl" BOOLEAN,
+    api BOOLEAN,
+    "invitationOnly" BOOLEAN,
+    deprecated BOOLEAN,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX "Node_parentId_idx" ON "Node"("parentId");
 CREATE TABLE "Job" (
     id SERIAL PRIMARY KEY,
     type TEXT NOT NULL,
@@ -311,3 +335,43 @@ def test_result_reports_total_truncation_and_dropped_rows(db, monkeypatch):
     result = _job(conn, job_id)[3]
     assert (result["count"], result["total"], result["truncated"], result["dropped"]) == (2, 4, True, 1)
     assert [o["entity_value"] for o in result["observations"]] == ["a@example.com", "b@example.com"]
+
+
+def test_arf_ingest_keeps_the_tree_and_is_idempotent(db, monkeypatch, tmp_path):
+    """Every new folder at a level keeps its children (one RETURNING result set per row)."""
+    import json
+    from contextlib import contextmanager
+
+    from meraglym.etl import ingest_arf
+
+    conn, connect_fn = db
+
+    @contextmanager
+    def connection():
+        c = connect_fn()
+        try:
+            yield c
+        finally:
+            c.close()
+
+    monkeypatch.setattr(ingest_arf, "get_db_connection", connection)
+    tree = {
+        "name": "Root",
+        "children": [
+            {"name": f"Folder {i}", "children": [{"name": f"Tool {i}.{j}", "url": "https://example.com"} for j in range(3)]}
+            for i in range(4)
+        ],
+    }
+    source = tmp_path / "arf.json"
+    source.write_text(json.dumps(tree), encoding="utf-8")
+
+    for _ in range(2):
+        ingest_arf.run_etl(str(source))
+        rows = _rows(conn, 'SELECT name, "parentId" FROM "Node"')
+        assert len(rows) == 1 + 4 + 12
+        assert [r for r in rows if r[1] is None] == [("Root", None)]
+        by_parent = _rows(
+            conn,
+            'SELECT p.name, count(*) FROM "Node" c JOIN "Node" p ON p.id = c."parentId" GROUP BY p.name ORDER BY p.name',
+        )
+        assert by_parent == [(f"Folder {i}", 3) for i in range(4)] + [("Root", 4)]
