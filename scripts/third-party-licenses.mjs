@@ -8,8 +8,11 @@
 // own Chromium notices ship separately (LICENSES.chromium.html).
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+// fileURLToPath, not URL.pathname: on Windows the latter is "/D:/..." and
+// path.resolve turns it into "D:\D:\...".
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const bundle = path.resolve(root, process.argv[2] ?? ".next/standalone");
 const out = path.resolve(root, process.argv[3] ?? "build/THIRD_PARTY_LICENSES.txt");
 const LICENSE_FILE = /^(licen[cs]e|copying|notice)(\.(md|txt|markdown))?$/i;
