@@ -151,17 +151,21 @@ def require_inn(payload: dict) -> str:
     return v.strip()
 
 
-def assert_public_url(url: str) -> None:
+def assert_public_url(url: str) -> str | None:
     """Reject URLs whose host resolves to a non-public address (SSRF guard).
 
-    Set METADATA_ALLOW_PRIVATE=1 to disable (e.g. for a lab network).
+    Returns the first checked address. Connect to that address (see
+    `pin_request`) rather than letting the HTTP client resolve the name
+    again: a second lookup could return a private address (DNS rebinding).
+    Returns None when METADATA_ALLOW_PRIVATE=1 disables the check (e.g. for a
+    lab network).
     """
     import ipaddress
     import socket
     from urllib.parse import urlsplit
 
     if os.environ.get("METADATA_ALLOW_PRIVATE") == "1":
-        return
+        return None
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError("INVALID_INPUT: only http(s) URLs are allowed.")
@@ -169,10 +173,34 @@ def assert_public_url(url: str) -> None:
         infos = socket.getaddrinfo(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
     except socket.gaierror as e:
         raise ValueError(f"INVALID_INPUT: cannot resolve {parts.hostname}: {e}")
+    if not infos:
+        raise ValueError(f"INVALID_INPUT: cannot resolve {parts.hostname}.")
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if not ip.is_global:
             raise ValueError(f"INVALID_INPUT: {parts.hostname} resolves to a non-public address; refused.")
+    return infos[0][4][0].split("%")[0]
+
+
+def pin_request(url: str, ip: str | None) -> tuple[str, dict[str, str], dict[str, str]]:
+    """Point an http(s) request at an already-checked address.
+
+    Returns (url with the address in place of the host name, extra headers,
+    httpx request extensions). The Host header and, for https, the TLS server
+    name keep the original host, so virtual hosting and certificate checks
+    work as before. With ip None the URL is returned unchanged.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+
+    if ip is None:
+        return url, {}, {}
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    literal = f"[{ip}]" if ":" in ip else ip
+    netloc = f"{literal}:{parts.port}" if parts.port else literal
+    headers = {"Host": parts.netloc.rsplit("@", 1)[-1]}
+    extensions = {"sni_hostname": host} if parts.scheme == "https" else {}
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, "")), headers, extensions
 
 
 def _load_json(path: str):
