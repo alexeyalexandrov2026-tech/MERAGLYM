@@ -2,7 +2,7 @@ import asyncio
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 from meraglym.osint.registry import registry
 
 
@@ -25,7 +25,7 @@ async def main():
         "holehe_recon": {"value": "test@gmail.com"},
         "social_recon": {"value": "example"},
         "geospatial_mapper": {"value": "11:22:33:44:55:66"},
-        "metadata_extractor": {"value": "test.jpg"},
+        "metadata_extractor": {"value": "sample.jpg"},  # a file in METADATA_UPLOAD_DIR
         "crypto_recon": {"value": "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"},
         "camera_recon": {"value": "camera"},
         "darkweb_mapper": {"value": "http://example.onion"},
