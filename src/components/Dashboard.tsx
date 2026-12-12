@@ -33,6 +33,22 @@ export default function Dashboard({ initialNodes, categories, stats }: Dashboard
     setCurrentView("category");
   };
 
+  // The selected tool is a translated copy, so fetch it again in the new
+  // language; keep it only if the user has not picked another one meanwhile.
+  const changeLocale = (next: Locale) => {
+    setLocale(next);
+    const node = selectedNode;
+    if (!node) return;
+    const parent = node.parentId === null ? "null" : String(node.parentId);
+    fetch(`/api/nodes?parentId=${parent}&lang=${next}`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((siblings: Node[]) => {
+        const fresh = siblings.find((n) => n.id === node.id);
+        if (fresh) setSelectedNode((cur) => (cur?.id === fresh.id ? fresh : cur));
+      })
+      .catch(() => {});
+  };
+
   return (
     <div className="dashboard">
       <div className="scanline" />
@@ -40,7 +56,7 @@ export default function Dashboard({ initialNodes, categories, stats }: Dashboard
 
       <div className="language-switch">
         <span>{t("common.language")}:</span>
-        <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)} aria-label={t("common.language")}>
+        <select value={locale} onChange={(e) => changeLocale(e.target.value as Locale)} aria-label={t("common.language")}>
           <option value="en">EN</option>
           <option value="ru">RU</option>
         </select>
