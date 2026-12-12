@@ -20,13 +20,37 @@ export interface SearchableNode {
 
 const STOPWORDS = new Set([
   "a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with",
+  // Russian
+  "без", "для", "до", "за", "из", "или", "как", "на", "не", "об", "от", "по", "при", "что", "это",
 ]);
+
+// Common Russian inflectional endings, longest first. Stripping one lets
+// "телефона" match "телефон" and "знакомства" match "знакомств" (substring
+// matching then also finds the other forms).
+const RU_ENDINGS = [
+  "иями", "ями", "ами", "ией", "иях", "ого", "его", "ему", "ому", "ими", "ыми",
+  "ах", "ях", "ам", "ям", "ой", "ей", "ий", "ый", "ая", "яя", "ое", "ее", "ые", "ие",
+  "ов", "ев", "ом", "ем", "ую", "юю",
+  "а", "я", "ы", "и", "у", "ю", "е", "о", "ь", "й",
+];
+const RU_MIN_STEM = 4;
+
+/** Strip one common Russian ending, keeping a stem of at least 4 letters. */
+function stemRu(word: string): string {
+  for (const ending of RU_ENDINGS) {
+    if (word.endsWith(ending) && word.length - ending.length >= RU_MIN_STEM) {
+      return word.slice(0, -ending.length);
+    }
+  }
+  return word;
+}
 
 const MAX_TERMS = 8;
 export const MAX_RESULTS = 100;
 
-/** Reduce common English plurals to their singular form. */
+/** Reduce common English plurals to their singular form; Russian words lose one ending. */
 export function stem(word: string): string {
+  if (/[\u0400-\u04FF]/.test(word)) return stemRu(word);
   if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
   if (word.length > 4 && /(ses|xes|zes|ches|shes)$/.test(word)) return word.slice(0, -2);
   if (
