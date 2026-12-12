@@ -5,7 +5,10 @@ import path from "path";
  * TypeScript port of python/meraglym/etl/ingest_arf.py.
  *
  * Recursively ingests the OSINT framework tree (arf.json) into the `Node`
- * table, upserting by (name, parentId) so re-running is idempotent. Used both
+ * table, upserting by (name, parentId) so re-running is idempotent. Siblings that
+ * share a name (e.g. two "SunCalc" sites) are told apart by their URL, so neither
+ * overwrites the other; a node with a unique name keeps matching by name alone,
+ * so a changed URL updates it in place. Used both
  * by the desktop seed-database build and by the in-app "refresh sources" route,
  * which removes the need to bundle a Python runtime.
  */
@@ -67,7 +70,7 @@ interface NodeRecord {
 export interface PrismaNodeClient {
   node: {
     findFirst(args: {
-      where: { name: string; parentId: number | null };
+      where: { name: string; parentId: number | null; url?: string | null };
       select: { id: true };
     }): Promise<NodeRecord | null>;
     create(args: { data: NodeData }): Promise<NodeRecord>;
@@ -139,9 +142,21 @@ async function loadArf(source: string): Promise<ArfNode[]> {
   return Array.isArray(data) ? data : [data];
 }
 
+/** Names that occur more than once among `siblings`. */
+export function duplicateNames(siblings: readonly ArfNode[]): Set<string> {
+  const seen = new Set<string>();
+  const duplicated = new Set<string>();
+  for (const node of siblings) {
+    if (seen.has(node.name)) duplicated.add(node.name);
+    seen.add(node.name);
+  }
+  return duplicated;
+}
+
 /**
  * Ingest the arf.json tree into the Node table via the provided Prisma client.
- * Upserts by (name, parentId) so it is safe to run repeatedly.
+ * Upserts by (name, parentId), plus url for siblings that share a name, so it
+ * is safe to run repeatedly.
  */
 export async function ingestArf(
   prisma: PrismaNodeClient,
@@ -152,12 +167,18 @@ export async function ingestArf(
 
   const result: IngestResult = { inserted: 0, updated: 0, total: 0 };
 
-  const walk = async (node: ArfNode, parentId: number | null): Promise<void> => {
+  const walk = async (
+    node: ArfNode,
+    parentId: number | null,
+    keyByUrl: boolean,
+  ): Promise<void> => {
     result.total += 1;
     const data = toNodeData(node, parentId);
 
     const existing = await prisma.node.findFirst({
-      where: { name: node.name, parentId },
+      where: keyByUrl
+        ? { name: node.name, parentId, url: data.url }
+        : { name: node.name, parentId },
       select: { id: true },
     });
 
@@ -175,15 +196,18 @@ export async function ingestArf(
     }
 
     if (node.children && node.children.length > 0) {
-      for (const child of node.children) {
-        await walk(child, nodeId);
-      }
+      await walkLevel(node.children, nodeId);
     }
   };
 
-  for (const root of roots) {
-    await walk(root, null);
-  }
+  const walkLevel = async (siblings: ArfNode[], parentId: number | null): Promise<void> => {
+    const duplicated = duplicateNames(siblings);
+    for (const node of siblings) {
+      await walk(node, parentId, duplicated.has(node.name));
+    }
+  };
+
+  await walkLevel(roots, null);
 
   return result;
 }
