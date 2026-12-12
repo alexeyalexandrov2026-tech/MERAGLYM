@@ -136,21 +136,30 @@ export function resetFailedAttempts(): void {
 type RateLimiter = { limit(opts: { key: string }): Promise<{ success: boolean }> };
 
 /**
- * checkAdmin, plus a rate limit shared by every isolate when running on
- * Cloudflare: the ADMIN_AUTH_LIMITER binding (wrangler.jsonc, 30 per minute
- * per client and Cloudflare location) counts every request that presents a
- * token, right or wrong. Past it the token is not compared ("locked"). The
- * admin panel polls every 5 s, i.e. 12 requests a minute.
+ * checkAdmin, plus rate limits shared by every isolate when running on
+ * Cloudflare (wrangler.jsonc). Every request that presents a token, right or
+ * wrong, counts against two limits, both per Cloudflare location:
+ * - ADMIN_AUTH_LIMITER: 30 a minute per client address;
+ * - ADMIN_AUTH_GLOBAL_LIMITER: 300 a minute for all clients together, so an
+ *   attacker who rotates addresses (a proxy pool) is stopped too.
+ * Past either the token is not compared ("locked"). The admin panel polls
+ * every 5 s, i.e. 12 requests a minute; during a guessing attack the global
+ * limit can lock the panel out for up to a minute, which is the intended trade.
  */
 export async function checkAdminRateLimited(
   request: Request,
   opts: { countFailures?: boolean } = {},
 ): Promise<AuthResult> {
   if (isCloudflareWorker && presentedToken(request)) {
-    const limiter = await adminLimiter();
-    if (limiter) {
+    const { perClient, global } = await adminLimiters();
+    const checks: Array<[RateLimiter | undefined, string]> = [
+      [perClient, `admin-token:${clientKey(request)}`],
+      [global, "admin-token:all"],
+    ];
+    for (const [limiter, key] of checks) {
+      if (!limiter) continue;
       try {
-        const { success } = await limiter.limit({ key: `admin-token:${clientKey(request)}` });
+        const { success } = await limiter.limit({ key });
         if (!success) return process.env.JOBS_ADMIN_TOKEN ? "locked" : "disabled";
       } catch {
         // A limiter outage falls back to the in-memory counters.
@@ -160,12 +169,16 @@ export async function checkAdminRateLimited(
   return checkAdmin(request, opts);
 }
 
-async function adminLimiter(): Promise<RateLimiter | undefined> {
+async function adminLimiters(): Promise<{ perClient?: RateLimiter; global?: RateLimiter }> {
   try {
     const { getCloudflareContext } = await import("@opennextjs/cloudflare");
-    return (getCloudflareContext().env as unknown as { ADMIN_AUTH_LIMITER?: RateLimiter }).ADMIN_AUTH_LIMITER;
+    const env = getCloudflareContext().env as unknown as {
+      ADMIN_AUTH_LIMITER?: RateLimiter;
+      ADMIN_AUTH_GLOBAL_LIMITER?: RateLimiter;
+    };
+    return { perClient: env.ADMIN_AUTH_LIMITER, global: env.ADMIN_AUTH_GLOBAL_LIMITER };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
