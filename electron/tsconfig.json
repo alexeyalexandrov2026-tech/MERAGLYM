@@ -11,5 +11,5 @@
     "noEmit": true,
     "resolveJsonModule": true
   },
-  "include": ["main.ts", "preload.ts", "hostGuard.ts"]
+  "include": ["main.ts", "preload.ts", "hostGuard.ts", "dbUpgrade.ts"]
 }

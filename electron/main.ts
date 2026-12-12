@@ -1,8 +1,9 @@
-import { app, BrowserWindow, shell, utilityProcess, type UtilityProcess } from "electron";
+import { app, BrowserWindow, dialog, shell, utilityProcess, type UtilityProcess } from "electron";
 import path from "node:path";
-import fs from "node:fs";
 import net from "node:net";
 import http from "node:http";
+import { createRequire } from "node:module";
+import { prepareUserDatabase, type SqliteConstructor } from "./dbUpgrade";
 
 /**
  * Electron main process for the MERAGLYM desktop app.
@@ -11,8 +12,9 @@ import http from "node:http";
  * bundles its own Node runtime, so nothing extra is required on the user's PC),
  * waits for it to become ready on a local port, then displays it in a window.
  * The app uses the embedded SQLite database (MERAGLYM_DB_MODE=local); the
- * database file lives in the user's writable app-data directory and is seeded
- * on first launch from the read-only copy shipped in the installer.
+ * database file lives in the user's writable app-data directory, is seeded
+ * on first launch from the read-only copy shipped in the installer, and is
+ * brought up to that copy's schema on every later launch (electron/dbUpgrade.ts).
  */
 
 const isDev = !app.isPackaged;
@@ -44,17 +46,40 @@ function userDbPath(): string {
   return path.join(app.getPath("userData"), "meraglym.db");
 }
 
-/** Copy the bundled seed database into the writable user directory on first run. */
+/**
+ * The better-sqlite3 driver from the Next.js standalone bundle: the copy the
+ * server process loads, built for Electron's runtime. Required at run time
+ * (esbuild cannot follow createRequire), so it stays out of main.js.
+ */
+function loadSqlite(): SqliteConstructor {
+  return createRequire(standaloneServerPath())("better-sqlite3") as SqliteConstructor;
+}
+
+/**
+ * Copy the bundled seed database into the writable user directory on first
+ * run; on later runs, add the tables, columns and indexes that the installed
+ * version's seed has and the user's file lacks, keeping the user's data.
+ */
 function ensureUserDatabase(): string {
   const target = userDbPath();
-  if (!fs.existsSync(target)) {
-    const seed = seedDbPath();
-    if (fs.existsSync(seed)) {
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.copyFileSync(seed, target);
+  try {
+    const result = prepareUserDatabase(loadSqlite, target, seedDbPath());
+    if (result.action === "upgraded") {
+      console.log(
+        `Upgraded ${target}: created tables [${result.createTables.join(", ")}], ` +
+          `rebuilt [${result.rebuildTables.join(", ")}]; backup at ${result.backupPath}`,
+      );
     }
-    // If no seed ships, better-sqlite3 will create an empty file; the app's
-    // "refresh sources" action can then populate it from the bundled arf.json.
+  } catch (err) {
+    // The file is unchanged (the upgrade runs in one transaction). Start
+    // anyway so the catalogue stays usable, but say what failed.
+    console.error("Database upgrade failed:", err);
+    dialog.showErrorBox(
+      "MERAGLYM could not update its database",
+      `The app will start with the existing database at\n${target}\n` +
+        "Features added in this version may not work.\n\n" +
+        String(err instanceof Error ? err.message : err),
+    );
   }
   return target;
 }

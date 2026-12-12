@@ -47,6 +47,14 @@ results in `Entity` and `Job.result`.
   `npx prisma migrate dev --name <change>`; CI applies `prisma/migrations` to an
   empty database and fails if the result differs from the schema. Keep the
   table DDL in `python/tests/test_pg_integration.py` in step.
+- **Desktop schema changes reach existing installs through the seed.** Mirror
+  the change in `prisma/schema.sqlite.prisma`; on start the desktop app makes
+  the user's SQLite file match the shipped seed (`electron/dbUpgrade.ts`),
+  copying the columns both versions share. A new NOT NULL column needs a
+  default, and a renamed column loses its data, unless you add a step for it;
+  a change existing rows cannot satisfy fails the upgrade and leaves the file
+  as it was. `tests/dbUpgrade.test.ts` upgrades a 0.1.5 database to the current
+  schema.
 - **Personal data.** Job payloads, results and entities can contain personal
   data. Do not commit tool outputs or reports about real people, and do not
   paste them into issues or PRs.

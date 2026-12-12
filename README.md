@@ -205,7 +205,10 @@ npm run deploy:cf    # build and deploy manually
 The desktop build wraps the Next.js standalone server in Electron and ships an
 embedded SQLite database seeded with the OSINT framework tree
 (`public/arf.json`). The database is copied into the user's writable app-data
-directory on first launch.
+directory on first launch. On every later launch, `electron/dbUpgrade.ts`
+brings that copy up to the schema of the installed version's seed (new tables,
+changed tables rebuilt with their rows, indexes), in one transaction, after
+writing a `meraglym.db.before-upgrade-<time>.bak` copy next to it.
 
 ### Run in development
 
@@ -301,7 +304,7 @@ the desktop build needs no Python runtime.
 | `src/lib/etl/ingestArf.ts` | TypeScript ARF tree ETL |
 | `prisma/schema.prisma` | Postgres schema |
 | `prisma/schema.sqlite.prisma` | SQLite schema (desktop build) |
-| `electron/` | Electron main + preload |
+| `electron/` | Electron main, preload, Host guard, user-database upgrade |
 | `scripts/build-seeddb.ts` | Builds the bundled seed SQLite database |
 | `scripts/install-windows.ps1` | One-command Windows download, check and install |
 | `electron-builder.yml` | Windows packaging config |

@@ -149,21 +149,54 @@ jobs:
             Write-Host "--- server stderr ---"; Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 20
           }
 
-      - name: Launch the desktop app
+      - name: Launch the desktop app over a 0.1.5 user database
         shell: pwsh
         run: |
-          # Start the real GUI app. On startup it seeds its database, forks the
-          # server and opens the window; on any failure it quits. Still running
-          # after the wait means startup succeeded.
+          # Leave a user database with the 0.1.5 schema where the app keeps its
+          # data, as an upgraded install would have it. (The installed-app step
+          # below covers a fresh profile.)
+          $userDb = Join-Path $env:APPDATA "meraglym-open-intelligence\meraglym.db"
+          New-Item -ItemType Directory -Force (Split-Path $userDb) | Out-Null
+          Remove-Item "$userDb*" -Force -ErrorAction SilentlyContinue
+          $env:OLD_DB = $userDb
+          $make = Join-Path $env:RUNNER_TEMP "make-old-db.js"
+          @'
+          const Database = require("better-sqlite3");
+          const fs = require("fs");
+          const db = new Database(process.env.OLD_DB);
+          db.exec(fs.readFileSync("tests/fixtures/desktop-db-0.1.5.sql", "utf8"));
+          db.exec("INSERT INTO Node (name, type) VALUES ('kept', 'folder')");
+          db.close();
+          '@ | Set-Content $make
+          $env:NODE_PATH = (Resolve-Path node_modules).Path
+          node $make
+          if ($LASTEXITCODE -ne 0) { throw "Could not create the 0.1.5 database" }
+
+          # Start the real GUI app. On startup it upgrades the database, forks
+          # the server and opens the window; on any failure it quits. Still
+          # running after the wait means startup succeeded.
           $exe = (Resolve-Path "release\win-unpacked\MERAGLYM.exe").Path
           $proc = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 45
           $proc.Refresh()
           if ($proc.HasExited) { throw "MERAGLYM exited during startup (exit code $($proc.ExitCode))" }
-          $seeded = Get-ChildItem $env:APPDATA -Recurse -Filter meraglym.db -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $seeded) { throw "User database was not created under %APPDATA%" }
-          Write-Host "App running; user database at $($seeded.FullName) ($([math]::Round($seeded.Length / 1KB)) KB)"
           Get-Process -Name MERAGLYM -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+
+          $read = Join-Path $env:RUNNER_TEMP "read-old-db.js"
+          @'
+          const Database = require("better-sqlite3");
+          const db = new Database(process.env.OLD_DB, { readonly: true });
+          const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'AdminAuthThrottle'").get();
+          const kept = db.prepare("SELECT count(*) AS n FROM Node WHERE name = 'kept'").get().n;
+          console.log((table ? "upgraded" : "old-schema") + " " + kept);
+          '@ | Set-Content $read
+          $check = (node $read | Out-String).Trim()
+          Write-Host "User database $userDb after start: $check"
+          if ($check -ne "upgraded 1") { throw "The 0.1.5 user database at $userDb was not upgraded in place with its rows" }
+          $backup = Get-ChildItem (Split-Path $userDb) -Filter "meraglym.db.before-upgrade-*.bak"
+          if (-not $backup) { throw "No backup was written before the upgrade" }
+          Write-Host "Backup: $($backup[0].Name)"
 
       - name: Record installer SHA-256
         shell: pwsh
