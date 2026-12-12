@@ -16,9 +16,10 @@
     "build:desktop": "npm run prisma:generate && npm run build:seeddb && npm run build:next && npm run assemble:standalone && npm run build:electron",
     "dist:win": "npm run build:desktop && electron-builder --win --config electron-builder.yml --publish never",
     "dev:desktop": "npm run build:electron && concurrently -k -n next,electron \"cross-env MERAGLYM_TARGET=desktop MERAGLYM_SQLITE_PATH=resources/app.db next dev\" \"wait-on http://127.0.0.1:3000 && cross-env MERAGLYM_DEV_URL=http://127.0.0.1:3000 electron dist-electron/main.js\"",
-    "test": "ts-node --transpile-only -P scripts/tsconfig.json tests/search.test.ts && ts-node --transpile-only -P scripts/tsconfig.json tests/url.test.ts && ts-node --transpile-only -P scripts/tsconfig.json tests/jobsAuth.test.ts",
+    "test": "ts-node --transpile-only -P scripts/tsconfig.json tests/search.test.ts && ts-node --transpile-only -P scripts/tsconfig.json tests/url.test.ts && ts-node --transpile-only -P scripts/tsconfig.json tests/jobsAuth.test.ts && ts-node --transpile-only -P scripts/tsconfig.json tests/locale.test.ts && ts-node --transpile-only -P scripts/tsconfig.json tests/osintI18n.test.ts",
     "preview:cf": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy:cf": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"
+    "deploy:cf": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "i18n:ru": "ts-node --transpile-only -P scripts/tsconfig.json scripts/i18n-ru.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

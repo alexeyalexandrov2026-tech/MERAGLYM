@@ -1,22 +1,21 @@
 import { getPrisma } from "@/lib/prisma";
+import { getCatalogOverview } from "@/lib/catalog";
+import { getRequestLocale } from "@/lib/requestLocale";
 import Dashboard from "@/components/Dashboard";
 
 export const dynamic = 'force-dynamic';
 
 export default async function Home() {
-  const prisma = await getPrisma();
-  const rootNodes = await prisma.node.findMany({
-    where: {
-      parentId: null,
-    },
-    orderBy: {
-      name: 'asc'
-    }
-  });
+  const [prisma, locale] = await Promise.all([getPrisma(), getRequestLocale()]);
+  const overview = await getCatalogOverview(prisma, locale);
 
   return (
     <main>
-      <Dashboard initialNodes={rootNodes} />
+      <Dashboard
+        initialNodes={overview.topNodes}
+        categories={overview.categories}
+        stats={overview.stats}
+      />
     </main>
   );
 }

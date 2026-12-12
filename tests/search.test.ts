@@ -84,3 +84,25 @@ test("fallback ranks the distinctive term above a common one", () => {
 test("a query matching nothing returns an empty list", () => {
   assert.deepEqual(names("zzzqqq"), []);
 });
+
+test("Russian words lose one common ending, keeping at least four letters", () => {
+  assert.equal(stem("телефона"), "телефон");
+  assert.equal(stem("знакомства"), "знакомств");
+  assert.equal(stem("номеру"), "номер");
+  assert.equal(stem("сайты"), "сайт");
+  assert.equal(stem("фото"), "фото");
+  assert.equal(stem("почта"), "почт");
+  assert.deepEqual(toSearchTerms("Поиск по номеру телефона"), ["поиск", "номер", "телефон"]);
+});
+
+test("Russian queries rank translated text", () => {
+  const ru = [
+    node("Знакомства"),
+    node("Tinder (R)", "Приложение для знакомств. Поиск профилей по имени."),
+    node("Truecaller", "Определение владельца по номеру телефона."),
+  ];
+  const q = "знакомства";
+  assert.deepEqual(rankNodes(ru, q, toSearchTerms(q)).map((n) => n.name), ["Знакомства", "Tinder (R)"]);
+  const q2 = "номер телефона";
+  assert.deepEqual(rankNodes(ru, q2, toSearchTerms(q2)).map((n) => n.name), ["Truecaller"]);
+});

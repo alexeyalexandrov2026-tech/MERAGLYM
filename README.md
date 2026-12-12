@@ -245,6 +245,31 @@ uninstalls it. To publish a release, run it manually (workflow_dispatch) with
 and `SHA256SUMS.txt`, then downloads the published files and checks their
 hashes. The one-command install above always takes the latest release.
 
+## Languages and the Russian catalogue
+
+The interface is in English and Russian. A first-time visitor gets the
+language of their browser (`Accept-Language`); the choice in the top-right
+switch is kept in the `lang` cookie. `/api/nodes` and `/api/search` take
+`?lang=ru`.
+
+Category names and every tool's description, "best for", input, output and
+OPSEC note are translated in `src/data/osint.ru.json`, keyed by a hash of the
+English text (`src/lib/osintI18n.ts`). Tool names are not translated, and any
+text without a translation falls back to English, so a tree refresh never
+breaks the page. There are no runtime AI calls: the translations are part of
+the repository.
+
+After `public/arf.json` changes, add the new strings:
+
+```bash
+npm run i18n:ru -- stats                          # coverage per category
+npm run i18n:ru -- list > todo.tsv                # "<n>\t<English>" lines
+# write done.tsv with "<n>\t<Russian>" lines for the same numbers
+npm run i18n:ru -- merge todo.tsv done.tsv
+```
+
+`npm test` fails while any catalogue string lacks a translation.
+
 ## OSINT jobs (web UI + API)
 
 The **Jobs** panel queues OSINT adapter runs for the Python worker

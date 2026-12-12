@@ -3,58 +3,81 @@
 import React, { useState } from "react";
 import type { Node } from "@prisma/client";
 import type { Locale } from "@/lib/i18n";
+import type { CategorySummary } from "@/lib/catalog";
 import Sidebar from "./Sidebar";
 import NodeView from "./NodeView";
 import Navigation from "./Navigation";
 import SearchPanel from "./SearchPanel";
 import JobsPanel from "./JobsPanel";
+import HomeView from "./HomeView";
+import CategoryView from "./CategoryView";
 import { useI18n } from "@/lib/i18nContext";
 
 interface DashboardProps {
   initialNodes: Node[];
+  categories: CategorySummary[];
+  stats: { tools: number; categories: number; free: number; live: number };
 }
 
-export default function Dashboard({ initialNodes }: DashboardProps) {
+export default function Dashboard({ initialNodes, categories, stats }: DashboardProps) {
   const [selectedNode, setSelectedNode] = useState<Node | null>(null);
-  const [currentView, setCurrentView] = useState("osint");
+  const [currentView, setCurrentView] = useState("overview");
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const { t, locale, setLocale } = useI18n();
 
+  // Look the category up on every render so its name follows a language switch.
+  const category = categories.find((c) => c.id === categoryId) ?? null;
+  const openCategory = (id: number) => {
+    setCategoryId(id);
+    setCurrentView("category");
+  };
+
   return (
-    <div style={{ display: "flex", height: "100vh", overflow: "hidden", position: "relative", width: "100vw" }}>
+    <div className="dashboard">
       <div className="scanline" />
-      <Navigation currentView={currentView} onViewChange={setCurrentView} />
-      
+      <Navigation currentView={currentView === "category" ? "overview" : currentView} onViewChange={setCurrentView} />
+
+      <div className="language-switch">
+        <span>{t("common.language")}:</span>
+        <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)} aria-label={t("common.language")}>
+          <option value="en">EN</option>
+          <option value="ru">RU</option>
+        </select>
+      </div>
+
       {currentView === "osint" && (
         <>
-          <Sidebar initialNodes={initialNodes} onSelectNode={setSelectedNode} selectedNodeId={selectedNode?.id} />
-          <NodeView node={selectedNode} />
+          <Sidebar key={locale} initialNodes={initialNodes} onSelectNode={setSelectedNode} selectedNodeId={selectedNode?.id} />
+          <NodeView
+            node={selectedNode}
+            onShowCategory={categories.some((c) => c.id === selectedNode?.id) ? () => openCategory(selectedNode!.id) : undefined}
+          />
         </>
       )}
 
       {currentView === "overview" && (
-        <div style={{ padding: "40px", color: "var(--text-primary)", flex: 1, overflowY: "auto", position: "relative" }}>
-          
-          <div style={{ position: "absolute", top: "40px", right: "40px", display: "flex", gap: "10px", alignItems: "center" }}>
-            <span style={{ fontSize: "12px", fontFamily: "var(--font-mono)", color: "var(--text-secondary)" }}>{t("common.language")}:</span>
-            <select 
-              value={locale} 
-              onChange={(e) => setLocale(e.target.value as Locale)}
-              style={{ background: "transparent", color: "var(--text-accent)", border: "1px solid var(--border-highlight)", padding: "4px" }}
-            >
-              <option value="en">EN</option>
-              <option value="ru">RU</option>
-            </select>
-          </div>
+        <div className="view-scroll">
+          <HomeView
+            categories={categories}
+            stats={stats}
+            onOpenCategory={(c) => openCategory(c.id)}
+            onSearch={(q) => {
+              setSearchQuery(q);
+              setCurrentView("search");
+            }}
+          />
+        </div>
+      )}
 
-          <h1 style={{ fontFamily: "var(--font-mono)", color: "var(--text-accent)" }}>{t("dashboard.title")}</h1>
-          <p style={{ marginTop: "20px", color: "var(--text-secondary)" }}>
-            {t("dashboard.welcome")}
-          </p>
+      {currentView === "category" && category && (
+        <div className="view-scroll">
+          <CategoryView category={category} onBack={() => setCurrentView("overview")} />
         </div>
       )}
 
       {currentView === "search" && (
-        <SearchPanel />
+        <SearchPanel initialQuery={searchQuery} />
       )}
 
       {currentView === "jobs" && (

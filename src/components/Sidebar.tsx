@@ -25,6 +25,7 @@ const TreeNode = ({
   const [children, setChildren] = useState<Node[]>([]);
   const [loading, setLoading] = useState(false);
   const [hasFetched, setHasFetched] = useState(false);
+  const { locale } = useI18n();
   
   // Predict if it has children based on type, otherwise wait for fetch.
   // arf.json folders usually have children.
@@ -35,7 +36,7 @@ const TreeNode = ({
     if (!expanded && !hasFetched && mightHaveChildren) {
       setLoading(true);
       try {
-        const res = await fetch(`/api/nodes?parentId=${node.id}`);
+        const res = await fetch(`/api/nodes?parentId=${node.id}&lang=${locale}`);
         if (res.ok) {
           const data = await res.json();
           setChildren(data);
@@ -82,7 +83,7 @@ const TreeNode = ({
           {loading ? "..." : (mightHaveChildren ? (expanded ? "[-]" : "[+]") : "›")}
         </span>
         <span style={{ 
-          fontFamily: node.type === "folder" ? "var(--font-mono)" : "var(--font-inter)",
+          fontFamily: node.type === "folder" ? "var(--font-mono)" : "var(--font-sans)",
           fontWeight: node.type === "folder" ? "bold" : "normal",
           letterSpacing: node.type === "folder" ? "0.5px" : "normal"
         }}>
@@ -111,7 +112,7 @@ export default function Sidebar({ initialNodes, onSelectNode, selectedNodeId }: 
 
   return (
     <div
-      className="gotham-panel"
+      className="gotham-panel sidebar"
       style={{
         width: "350px",
         height: "100%",
@@ -137,7 +138,7 @@ export default function Sidebar({ initialNodes, onSelectNode, selectedNodeId }: 
           {t("sidebar.sysIndex")}
         </h2>
         <div style={{ fontSize: "11px", color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>
-          {t("sidebar.rootCategories")} {"//"} {initialNodes.length} {t("sidebar.entries")}
+          {initialNodes.length} {t("sidebar.categories")}
         </div>
       </div>
       
