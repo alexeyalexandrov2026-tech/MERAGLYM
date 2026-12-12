@@ -38,8 +38,9 @@ def node_key(name: str, parent_id: int | None, url: str | None, by_url: bool) ->
     """How a node is matched to its row: (name, parent), plus url when siblings share the name.
 
     Two sites can share a name in one folder (e.g. "SunCalc" at .net and
-    .org); keying them by URL keeps both. A node with a unique name keeps
-    matching by name alone, so a changed URL updates it in place.
+    .org); keying them by URL keeps both. A node with a unique name matches
+    the row with its URL if there is one, else falls back to its name alone,
+    so a changed URL updates it in place.
     """
     return (name, parent_id, url) if by_url else (name, parent_id)
 
@@ -98,26 +99,39 @@ def run_etl(source: str):
                     (other_parents,),
                 )
                 existing_nodes += cur.fetchall()
-            existing_map = {node_key(name, parent_id, url, True): node_id
-                            for node_id, name, parent_id, url in existing_nodes}
-            existing_map.update({node_key(name, parent_id, url, False): node_id
-                                 for node_id, name, parent_id, url in existing_nodes})
+            # Oldest row first, so a lookup that several rows satisfy always
+            # lands on the same one.
+            existing_nodes.sort()
+            by_url: dict[tuple, int] = {}
+            by_name: dict[tuple, int] = {}
+            for node_id, name, parent_id, url in existing_nodes:
+                by_url.setdefault(node_key(name, parent_id, url, True), node_id)
+                by_name.setdefault(node_key(name, parent_id, url, False), node_id)
 
             duplicated = duplicate_names(current_level)
             keys: list[tuple] = []
+            matched: dict[tuple, int] = {}  # node key -> existing row id
             updates: dict[int, tuple] = {}  # node id -> params; a later duplicate wins
             inserts: dict[tuple, tuple] = {}  # node key -> row; a later duplicate wins
             for parent_id, node in current_level:
-                key = node_key(node.name, parent_id, node.url, (parent_id, node.name) in duplicated)
+                is_duplicated = (parent_id, node.name) in duplicated
+                key = node_key(node.name, parent_id, node.url, is_duplicated)
                 keys.append(key)
+                # A row with the same URL is this node even when the name is
+                # unique here: the folder may still hold a same-named row that
+                # a removed sibling left behind, and that one must stay as it is.
+                existing_id = by_url.get(node_key(node.name, parent_id, node.url, True))
+                if existing_id is None and not is_duplicated:
+                    existing_id = by_name.get(key)
                 params = (
                     node.get_type(), node.url, node.description, node.status, node.pricing,
                     node.bestFor, node.input, node.output, node.opsec, node.opsecNote,
                     node.localInstall, node.googleDork, node.registration, node.editUrl,
                     node.api, node.invitationOnly, node.deprecated,
                 )
-                if key in existing_map:
-                    updates[existing_map[key]] = params
+                if existing_id is not None:
+                    matched[key] = existing_id
+                    updates[existing_id] = params
                 else:
                     inserts[key] = (node.name, parent_id, *params, datetime.now(UTC))
 
@@ -131,7 +145,7 @@ def run_etl(source: str):
                     WHERE id = %s
                 ''', [(*params, node_id) for node_id, params in updates.items()])
 
-            node_ids = dict(existing_map)
+            node_ids = dict(matched)
             if inserts:
                 cur.executemany('''
                     INSERT INTO "Node" (

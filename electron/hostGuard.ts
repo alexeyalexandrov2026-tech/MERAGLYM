@@ -13,6 +13,8 @@
  * `127.0.0.1:<port>`.
  */
 import http from "node:http";
+import { createRequire } from "node:module";
+import { syncSchema, type OpenDatabase } from "./dbSchema";
 
 /** True when `host` names this machine's loopback address on `port`. */
 export function isAllowedHost(host: string | undefined, port: string): boolean {
@@ -56,8 +58,32 @@ function main(): void {
     process.exit(1);
   }
   installHostGuard(port);
+  migrateUserDatabase(serverJs);
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require(serverJs);
+}
+
+/**
+ * After an update, bring the user's database to this version's schema before
+ * the server opens it (see electron/dbSchema.ts). better-sqlite3 is loaded
+ * from the server bundle, whose native module is built for this runtime.
+ */
+function migrateUserDatabase(serverJs: string): void {
+  const userDb = process.env.MERAGLYM_SQLITE_PATH;
+  const seedDb = process.env.MERAGLYM_SEED_DB;
+  if (!userDb || !seedDb) return;
+  const Database = createRequire(serverJs)("better-sqlite3") as new (
+    ...args: Parameters<OpenDatabase>
+  ) => ReturnType<OpenDatabase>;
+  const result = syncSchema((file, options) => new Database(file, options), userDb, seedDb);
+  if (result.status === "migrated") {
+    console.log(`Database updated to this version's schema; the previous file is kept at ${result.backup}`);
+  } else if (result.status === "reset") {
+    console.error(
+      `Database could not be carried over to this version (${result.error}); started from the bundled ` +
+        `database and kept the previous file at ${result.backup}`,
+    );
+  }
 }
 
 if (require.main === module) main();

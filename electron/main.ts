@@ -1,4 +1,5 @@
-import { app, BrowserWindow, shell, utilityProcess, type UtilityProcess } from "electron";
+import { app, BrowserWindow, dialog, Menu, MenuItem, shell, utilityProcess, type UtilityProcess } from "electron";
+import { autoUpdater } from "electron-updater";
 import path from "node:path";
 import fs from "node:fs";
 import net from "node:net";
@@ -114,6 +115,9 @@ async function startServer(): Promise<number> {
       HOSTNAME: "127.0.0.1",
       MERAGLYM_DB_MODE: "local",
       MERAGLYM_SQLITE_PATH: dbPath,
+      // After an update the server process brings dbPath to this version's
+      // schema from the seed before opening it (electron/dbSchema.ts).
+      MERAGLYM_SEED_DB: seedDbPath(),
       MERAGLYM_SERVER_JS: serverJs,
     },
   });
@@ -192,6 +196,109 @@ function stopServer(): void {
   }
 }
 
+/*
+ * Updates. The installed app checks GitHub Releases (the `publish` block in
+ * electron-builder.yml) on start and every few hours, downloads a newer
+ * version in the background and then offers one button that installs it and
+ * restarts the app. "Later" installs it the next time the app quits. The
+ * database is carried over on the next start (electron/dbSchema.ts).
+ */
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const ru = (): boolean => app.getLocale().toLowerCase().startsWith("ru");
+let updateCheckIsManual = false;
+let updateReady = false;
+let latestDownloaded: string | null = null;
+
+function showMessage(options: Electron.MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> {
+  return mainWindow ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options);
+}
+
+function checkForUpdates(manual: boolean): void {
+  if (manual && updateReady) {
+    void offerRestart();
+    return;
+  }
+  updateCheckIsManual = manual;
+  autoUpdater.checkForUpdates().catch((err: unknown) => {
+    console.error("Update check failed:", err);
+    if (manual) {
+      void showMessage({
+        type: "warning",
+        message: ru() ? "Не удалось проверить обновления" : "Could not check for updates",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+}
+
+async function offerRestart(): Promise<void> {
+  const version = latestDownloaded ?? "";
+  const { response } = await showMessage({
+    type: "info",
+    buttons: ru() ? ["Обновить и перезапустить", "Позже"] : ["Update and restart", "Later"],
+    defaultId: 0,
+    cancelId: 1,
+    message: ru() ? `Загружена новая версия MERAGLYM ${version}` : `MERAGLYM ${version} is ready to install`,
+    detail: ru()
+      ? "Приложение закроется, установит обновление и откроется снова. Ваши данные сохранятся. «Позже» — обновление установится при следующем закрытии."
+      : "The app will close, install the update and open again. Your data is kept. With Later, it installs the next time you quit.",
+  });
+  if (response === 0) {
+    stopServer();
+    // Silent install, then start the new version.
+    autoUpdater.quitAndInstall(true, true);
+  }
+}
+
+function setUpAutoUpdate(): void {
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on("update-not-available", () => {
+    if (!updateCheckIsManual) return;
+    void showMessage({
+      type: "info",
+      message: ru() ? "Установлена последняя версия" : "You have the latest version",
+      detail: `MERAGLYM ${app.getVersion()}`,
+    });
+  });
+  autoUpdater.on("update-available", (info) => {
+    if (!updateCheckIsManual) return;
+    void showMessage({
+      type: "info",
+      message: ru() ? `Найдена версия ${info.version}` : `Version ${info.version} is available`,
+      detail: ru()
+        ? "Она загружается в фоне; когда будет готова, появится кнопка обновления."
+        : "It is downloading in the background; you will be asked to restart when it is ready.",
+    });
+  });
+  autoUpdater.on("update-downloaded", (info) => {
+    latestDownloaded = info.version;
+    updateReady = true;
+    void offerRestart();
+  });
+  autoUpdater.on("error", (err) => console.error("Auto-update error:", err));
+
+  const menu = Menu.getApplicationMenu();
+  if (menu) {
+    menu.append(
+      new MenuItem({
+        label: ru() ? "Обновления" : "Updates",
+        submenu: [
+          {
+            label: ru() ? "Проверить обновления…" : "Check for updates…",
+            click: () => checkForUpdates(true),
+          },
+        ],
+      }),
+    );
+    Menu.setApplicationMenu(menu);
+  }
+
+  checkForUpdates(false);
+  setInterval(() => checkForUpdates(false), UPDATE_CHECK_INTERVAL_MS).unref();
+}
+
 // Ensure only one instance runs (so the DB file is not opened twice).
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -214,6 +321,9 @@ if (!gotLock) {
       } else {
         const port = await startServer();
         createWindow(`http://127.0.0.1:${port}/`);
+        // Only an installed build can update itself; MERAGLYM_DISABLE_UPDATES
+        // turns it off (e.g. for CI runs of the packaged app).
+        if (!isDev && !process.env.MERAGLYM_DISABLE_UPDATES) setUpAutoUpdate();
       }
     } catch (err) {
       console.error("Failed to start MERAGLYM:", err);

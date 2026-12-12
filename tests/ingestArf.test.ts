@@ -93,6 +93,26 @@ test("a node with a unique name keeps its row when its URL changes", async () =>
   assert.equal(after.url, "https://maps.example/new");
 });
 
+test("once a same-named sibling is gone, the one left keeps to its own row", async () => {
+  const { client, rows } = fakeClient();
+  await ingestArf(client, { source: writeTree(tree) });
+  const ids = Object.fromEntries(rows.filter((r) => r.name === "SunCalc").map((r) => [r.url, r.id]));
+
+  const pruned = structuredClone(tree);
+  pruned.children![0].children!.splice(0, 1); // drop SunCalc .net
+  for (let run = 0; run < 2; run++) {
+    const result = await ingestArf(client, { source: writeTree(pruned) });
+    assert.equal(result.inserted, 0);
+    assert.deepEqual(
+      rows.filter((r) => r.name === "SunCalc").map((r) => [r.id, r.url]),
+      [
+        [ids["https://suncalc.net/"], "https://suncalc.net/"],
+        [ids["https://suncalc.org/"], "https://suncalc.org/"],
+      ],
+    );
+  }
+});
+
 test("an exact duplicate (same name and URL) stays one node", async () => {
   const { client, rows } = fakeClient();
   const dup: ArfNode = {
