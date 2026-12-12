@@ -24,6 +24,13 @@ ADAPTER_TIMEOUT = float(os.environ.get("WORKER_ADAPTER_TIMEOUT", "1200"))
 HEARTBEAT_INTERVAL = float(os.environ.get("WORKER_HEARTBEAT_INTERVAL", "30"))
 STALE_AFTER = float(os.environ.get("WORKER_STALE_AFTER", "300"))
 REAP_INTERVAL = float(os.environ.get("WORKER_REAP_INTERVAL", "30"))
+# Personal data is kept for a limited time (purge_expired): finished jobs lose
+# their payload, result and error, observations are deleted, and so are
+# entities left without observations, after DATA_RETENTION_DAYS; audit log
+# entries after AUDIT_RETENTION_DAYS. 0 keeps that data forever.
+DATA_RETENTION_DAYS = float(os.environ.get("DATA_RETENTION_DAYS", "180"))
+AUDIT_RETENTION_DAYS = float(os.environ.get("AUDIT_RETENTION_DAYS", "730"))
+PURGE_INTERVAL = float(os.environ.get("WORKER_PURGE_INTERVAL", "3600"))
 
 WORKER_LOST_ERROR = "WORKER_LOST: the job stopped reporting progress while RUNNING (worker crashed or was restarted)."
 
@@ -292,6 +299,47 @@ def reap_stale_jobs(conn, stale_after: float | None = None) -> int:
     return len(reaped)
 
 
+def purge_expired(conn, data_days: float | None = None, audit_days: float | None = None) -> dict:
+    """Delete personal data past its retention period. Returns counts per kind.
+
+    Only finished jobs (COMPLETED, FAILED) are cleared, by their last update;
+    the job row stays, so counts and timings remain. An entity is deleted when
+    it has no observations left and has not changed within the period, which
+    also removes its relationships and events (ON DELETE CASCADE).
+    """
+    data_days = DATA_RETENTION_DAYS if data_days is None else data_days
+    audit_days = AUDIT_RETENTION_DAYS if audit_days is None else audit_days
+    now = _now()
+    counts = {"jobs": 0, "observations": 0, "entities": 0, "audit": 0}
+    with conn.cursor() as cur:
+        if data_days > 0:
+            cutoff = now - timedelta(days=data_days)
+            cur.execute('''
+                UPDATE "Job"
+                SET payload = NULL, result = NULL, error = NULL, "updatedAt" = %s
+                WHERE status IN ('COMPLETED', 'FAILED')
+                  AND "updatedAt" < %s
+                  AND (payload IS NOT NULL OR result IS NOT NULL OR error IS NOT NULL)
+            ''', (now, cutoff))
+            counts["jobs"] = cur.rowcount
+            cur.execute('DELETE FROM "Observation" WHERE "createdAt" < %s', (cutoff,))
+            counts["observations"] = cur.rowcount
+            cur.execute('''
+                DELETE FROM "Entity" e
+                WHERE e."updatedAt" < %s
+                  AND NOT EXISTS (SELECT 1 FROM "Observation" o WHERE o."entityId" = e.id)
+            ''', (cutoff,))
+            counts["entities"] = cur.rowcount
+        if audit_days > 0:
+            cur.execute('DELETE FROM "AuditLog" WHERE at < %s', (now - timedelta(days=audit_days),))
+            counts["audit"] = cur.rowcount
+    conn.commit()
+    if any(counts.values()):
+        print(f"Retention: cleared {counts['jobs']} jobs, deleted {counts['observations']} observations, "
+              f"{counts['entities']} entities and {counts['audit']} audit entries.", flush=True)
+    return counts
+
+
 def claim_and_process(conn, heartbeat_connect: Callable[[], "psycopg.Connection"] | None = None) -> bool:
     """Claim the oldest runnable job (if any) and process it. Returns True if a job ran."""
     with conn.cursor() as cur:
@@ -330,6 +378,7 @@ def poll_jobs():
     conn = None
     backoff = 5
     last_reap = float("-inf")
+    last_purge = float("-inf")
     while True:
         try:
             if conn is None or conn.closed:
@@ -339,6 +388,9 @@ def poll_jobs():
             if time.monotonic() - last_reap >= REAP_INTERVAL:
                 reap_stale_jobs(conn)
                 last_reap = time.monotonic()
+            if time.monotonic() - last_purge >= PURGE_INTERVAL:
+                purge_expired(conn)
+                last_purge = time.monotonic()
             if claim_and_process(conn, heartbeat_connect=connect):
                 continue  # immediately look for the next job
         except (psycopg.OperationalError, psycopg.InterfaceError) as e:

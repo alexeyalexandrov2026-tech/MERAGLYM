@@ -57,9 +57,24 @@ CREATE TABLE "Job" (
     "completedAt" TIMESTAMP(3),
     "retryCount" INTEGER NOT NULL DEFAULT 0,
     "maxRetries" INTEGER NOT NULL DEFAULT 3,
+    "createdById" TEXT,
+    "caseId" INTEGER,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL
 );
+CREATE TABLE "AuditLog" (
+    id SERIAL PRIMARY KEY,
+    at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "actorId" TEXT,
+    "actorEmail" TEXT,
+    action TEXT NOT NULL,
+    "targetType" TEXT,
+    "targetId" TEXT,
+    "caseId" INTEGER,
+    ip TEXT,
+    details JSONB
+);
+CREATE INDEX "AuditLog_at_idx" ON "AuditLog"(at);
 CREATE TABLE "Entity" (
     id SERIAL PRIMARY KEY,
     type TEXT NOT NULL,
@@ -524,3 +539,80 @@ def test_arf_ingest_unique_name_keeps_to_its_own_url_row(db, monkeypatch, tmp_pa
     for _ in range(2):
         assert run("https://suncalc.org/") == [
             ("https://suncalc.net/", "run 2"), ("https://suncalc.org/", "run 1")]
+
+
+DAY = 24 * 60  # minutes
+
+
+def _insert_entity(conn, value, *, updated_minutes_ago=0.0) -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            'INSERT INTO "Entity" (type, value, "updatedAt") VALUES (%s, %s, %s) RETURNING id',
+            ("Email", value, _utc(updated_minutes_ago)),
+        )
+        entity_id = cur.fetchone()[0]
+    conn.commit()
+    return entity_id
+
+
+def _insert_observation(conn, entity_id, *, created_minutes_ago=0.0) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            'INSERT INTO "Observation" ("entityId", payload, "createdAt") VALUES (%s, %s, %s)',
+            (entity_id, Jsonb({"job_id": 1}), _utc(created_minutes_ago)),
+        )
+    conn.commit()
+
+
+def test_purge_clears_old_finished_jobs_only(db):
+    conn, _ = db
+    old_done = _insert_job(conn, status="COMPLETED", payload={"value": "old@example.org"}, updated_minutes_ago=200 * DAY)
+    old_running = _insert_job(conn, status="RUNNING", payload={"value": "run@example.org"}, updated_minutes_ago=200 * DAY)
+    new_done = _insert_job(conn, status="COMPLETED", payload={"value": "new@example.org"}, updated_minutes_ago=10 * DAY)
+    conn.execute('UPDATE "Job" SET result = %s, error = %s', (Jsonb({"entities": 1}), "boom"))
+    conn.commit()
+
+    counts = worker.purge_expired(conn, data_days=180, audit_days=730)
+
+    assert counts["jobs"] == 1
+    rows = {r[0]: r[1:] for r in _rows(conn, 'SELECT id, payload, result, error FROM "Job"')}
+    assert rows[old_done] == (None, None, None)
+    assert rows[old_running][0] == {"value": "run@example.org"}
+    assert rows[new_done][0] == {"value": "new@example.org"}
+    # A second pass finds nothing left to clear.
+    assert worker.purge_expired(conn, data_days=180, audit_days=730)["jobs"] == 0
+
+
+def test_purge_deletes_old_observations_and_entities_left_without_any(db):
+    conn, _ = db
+    stale = _insert_entity(conn, "stale@example.org", updated_minutes_ago=200 * DAY)
+    _insert_observation(conn, stale, created_minutes_ago=200 * DAY)
+    mixed = _insert_entity(conn, "mixed@example.org", updated_minutes_ago=200 * DAY)
+    _insert_observation(conn, mixed, created_minutes_ago=200 * DAY)
+    _insert_observation(conn, mixed, created_minutes_ago=1 * DAY)
+    recent_bare = _insert_entity(conn, "bare@example.org", updated_minutes_ago=1 * DAY)
+
+    counts = worker.purge_expired(conn, data_days=180, audit_days=730)
+
+    assert counts["observations"] == 2
+    assert counts["entities"] == 1
+    remaining = {r[0] for r in _rows(conn, 'SELECT id FROM "Entity"')}
+    assert remaining == {mixed, recent_bare}
+    assert _rows(conn, 'SELECT count(*) FROM "Observation" WHERE "entityId" = %s', (mixed,)) == [(1,)]
+
+
+def test_purge_deletes_old_audit_entries_and_zero_keeps_data(db):
+    conn, _ = db
+    with conn.cursor() as cur:
+        cur.execute('INSERT INTO "AuditLog" (action, at) VALUES (%s, %s), (%s, %s)',
+                    ("job.create", _utc(800 * DAY), "job.view_result", _utc(5 * DAY)))
+    conn.commit()
+    done = _insert_job(conn, status="FAILED", payload={"value": "x@example.org"}, updated_minutes_ago=400 * DAY)
+
+    kept = worker.purge_expired(conn, data_days=0, audit_days=0)
+    assert kept == {"jobs": 0, "observations": 0, "entities": 0, "audit": 0}
+
+    counts = worker.purge_expired(conn, data_days=0, audit_days=730)
+    assert counts["audit"] == 1
+    assert _rows(conn, 'SELECT action FROM "AuditLog"') == [("job.view_result",)]
+    assert _rows(conn, 'SELECT payload FROM "Job" WHERE id = %s', (done,)) == [({"value": "x@example.org"},)]
