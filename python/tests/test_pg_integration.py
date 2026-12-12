@@ -72,6 +72,7 @@ CREATE TABLE "Entity" (
     "updatedAt" TIMESTAMP(3) NOT NULL
 );
 CREATE UNIQUE INDEX "Entity_type_value_key" ON "Entity"(type, value);
+CREATE INDEX "Entity_aliases_idx" ON "Entity" USING GIN (aliases jsonb_path_ops);
 CREATE TYPE "Region" AS ENUM ('GLOBAL', 'NORTH_AMERICA', 'EUROPE', 'CIS', 'ASIA', 'LATIN_AMERICA', 'MIDDLE_EAST', 'AFRICA');
 CREATE TABLE "Source" (
     id SERIAL PRIMARY KEY,
@@ -93,6 +94,8 @@ CREATE TABLE "Observation" (
     payload JSONB NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX "Observation_entityId_idx" ON "Observation"("entityId");
+CREATE INDEX "Observation_sourceId_idx" ON "Observation"("sourceId");
 '''
 
 WANTED_HTML = """
@@ -263,6 +266,76 @@ def test_process_job_heartbeats_while_the_adapter_runs(db, monkeypatch):
     assert observed["after"] > observed["before"]
 
 
+def test_heartbeat_of_a_reaped_attempt_does_not_refresh_the_next_one(db):
+    conn, connect_fn = db
+    # Attempt 1 (retryCount 0) was reaped; attempt 2 (retryCount 1) now runs on another worker.
+    job_id = _insert_job(conn, status="RUNNING", retry_count=1, updated_minutes_ago=10)
+    before = _job(conn, job_id)[4]
+    with worker._Heartbeat(job_id, connect_fn, interval=0.1, retry_count=0):
+        time.sleep(0.4)
+    assert _job(conn, job_id)[4] == before
+
+
+def _reaped_while_running(conn, connect_fn, monkeypatch, outcome):
+    """Run a job whose adapter, mid-run, sees the reaper requeue the job (as if the heartbeat had stopped)."""
+    from meraglym.osint.registry import registry
+
+    class ReapedAdapter:
+        region = "GLOBAL"
+
+        async def execute(self, payload):
+            with connect_fn() as other:
+                assert worker.reap_stale_jobs(other, stale_after=0) == 1
+            if outcome == "fail":
+                raise RuntimeError("tool crashed after the job was requeued")
+            return [{"entity_type": "Email", "entity_value": "late@example.com"}]
+
+    monkeypatch.setattr(registry, "get_adapter", lambda identifier: ReapedAdapter())
+    job_id = _insert_job(conn, payload={"adapter_identifier": "reaped"}, updated_minutes_ago=10)
+    assert worker.claim_and_process(conn) is True
+    return job_id
+
+
+def test_result_of_a_reaped_attempt_is_discarded(db, monkeypatch):
+    conn, connect_fn = db
+    job_id = _reaped_while_running(conn, connect_fn, monkeypatch, "complete")
+    status, retry_count, error, result, _ = _job(conn, job_id)
+    # The reaper's verdict stands: the job is queued for another attempt, not COMPLETED.
+    assert (status, retry_count, result) == ("RETRY", 1, None)
+    assert error.startswith("WORKER_LOST")
+    for table in ("Entity", "Observation", "Source"):
+        assert _rows(conn, f'SELECT count(*) FROM "{table}"') == [(0,)], table
+
+
+def test_error_of_a_reaped_attempt_does_not_count_twice(db, monkeypatch):
+    conn, connect_fn = db
+    job_id = _reaped_while_running(conn, connect_fn, monkeypatch, "fail")
+    status, retry_count, error, _, _ = _job(conn, job_id)
+    assert (status, retry_count) == ("RETRY", 1)
+    assert error.startswith("WORKER_LOST")
+
+
+def test_error_does_not_reopen_a_job_closed_while_it_ran(db, monkeypatch):
+    """A job set to a final status mid-run (retryCount untouched) stays there when the attempt then fails."""
+    from meraglym.osint.registry import registry
+
+    conn, connect_fn = db
+
+    class ClosedAdapter:
+        region = "GLOBAL"
+
+        async def execute(self, payload):
+            with connect_fn() as other, other.cursor() as cur:
+                cur.execute('UPDATE "Job" SET status = %s, error = %s', ("FAILED", "closed by admin"))
+            raise RuntimeError("tool crashed after the job was closed")
+
+    monkeypatch.setattr(registry, "get_adapter", lambda identifier: ClosedAdapter())
+    job_id = _insert_job(conn, payload={"adapter_identifier": "closed"})
+    assert worker.claim_and_process(conn) is True
+    status, retry_count, error, _, _ = _job(conn, job_id)
+    assert (status, retry_count, error) == ("FAILED", 0, "closed by admin")
+
+
 # --- Provenance, atomic writes and result counts ---------------------------------------------
 
 class _ListAdapter:
@@ -375,3 +448,79 @@ def test_arf_ingest_keeps_the_tree_and_is_idempotent(db, monkeypatch, tmp_path):
             'SELECT p.name, count(*) FROM "Node" c JOIN "Node" p ON p.id = c."parentId" GROUP BY p.name ORDER BY p.name',
         )
         assert by_parent == [(f"Folder {i}", 3) for i in range(4)] + [("Root", 4)]
+
+
+def test_arf_ingest_keeps_same_named_siblings_apart(db, monkeypatch, tmp_path):
+    """Two sites with one name in a folder ("SunCalc" .net and .org) stay two rows on every run;
+    an exact duplicate stays one row, and a unique name still follows a changed URL."""
+    import json
+    from contextlib import contextmanager
+
+    from meraglym.etl import ingest_arf
+
+    conn, connect_fn = db
+
+    @contextmanager
+    def connection():
+        c = connect_fn()
+        try:
+            yield c
+        finally:
+            c.close()
+
+    monkeypatch.setattr(ingest_arf, "get_db_connection", connection)
+
+    def tree(maps_url):
+        return {"name": "Root", "children": [
+            {"name": "SunCalc", "url": "https://suncalc.net/"},
+            {"name": "SunCalc", "url": "https://suncalc.org/"},
+            {"name": "OSM", "url": "https://www.openstreetmap.org/"},
+            {"name": "OSM", "url": "https://www.openstreetmap.org/"},
+            {"name": "Maps", "url": maps_url},
+        ]}
+
+    source = tmp_path / "arf.json"
+    for maps_url in ("https://maps.example/", "https://maps.example/", "https://maps.example/new"):
+        source.write_text(json.dumps(tree(maps_url)), encoding="utf-8")
+        ingest_arf.run_etl(str(source))
+        rows = _rows(conn, 'SELECT name, url FROM "Node" WHERE "parentId" IS NOT NULL ORDER BY name, url')
+        assert rows == [
+            ("Maps", maps_url),
+            ("OSM", "https://www.openstreetmap.org/"),
+            ("SunCalc", "https://suncalc.net/"),
+            ("SunCalc", "https://suncalc.org/"),
+        ]
+
+
+def test_arf_ingest_unique_name_keeps_to_its_own_url_row(db, monkeypatch, tmp_path):
+    """Once a same-named sibling is gone from arf.json, the one left updates its own row, not the other."""
+    import json
+    from contextlib import contextmanager
+
+    from meraglym.etl import ingest_arf
+
+    conn, connect_fn = db
+
+    @contextmanager
+    def connection():
+        c = connect_fn()
+        try:
+            yield c
+        finally:
+            c.close()
+
+    monkeypatch.setattr(ingest_arf, "get_db_connection", connection)
+    source = tmp_path / "arf.json"
+
+    def run(*urls):
+        children = [{"name": "SunCalc", "url": url, "description": f"run {len(urls)}"} for url in urls]
+        source.write_text(json.dumps({"name": "Root", "children": children}), encoding="utf-8")
+        ingest_arf.run_etl(str(source))
+        return _rows(conn, 'SELECT url, description FROM "Node" WHERE name = %s ORDER BY id', ("SunCalc",))
+
+    assert run("https://suncalc.net/", "https://suncalc.org/") == [
+        ("https://suncalc.net/", "run 2"), ("https://suncalc.org/", "run 2")]
+    # Only .org is left: it updates the .org row, and the .net row stays as it was.
+    for _ in range(2):
+        assert run("https://suncalc.org/") == [
+            ("https://suncalc.net/", "run 2"), ("https://suncalc.org/", "run 1")]

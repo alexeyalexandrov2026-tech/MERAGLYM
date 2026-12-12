@@ -116,6 +116,8 @@ model Entity {
 
   @@unique([type, value])
   @@index([type])
+  // Alias lookups in entity resolution use `aliases @> [...]`.
+  @@index([aliases(ops: JsonbPathOps)], type: Gin)
 }
 
 model Relationship {
@@ -130,6 +132,8 @@ model Relationship {
   
   @@unique([sourceEntityId, targetEntityId, type])
   @@index([type])
+  // sourceEntityId is covered by the unique index above.
+  @@index([targetEntityId])
 }
 
 model Observation {
@@ -141,6 +145,9 @@ model Observation {
   timestamp   DateTime @default(now()) // When this was observed
   payload     Json     // The raw or normalized observation data
   createdAt   DateTime @default(now())
+  
+  @@index([entityId])
+  @@index([sourceId])
 }
 
 model Location {
@@ -167,6 +174,8 @@ model Event {
   createdAt   DateTime @default(now())
   
   @@index([timestamp])
+  @@index([entityId])
+  @@index([locationId])
 }
 
 // Counters for requests that present the admin token (src/lib/jobsAuth.ts,

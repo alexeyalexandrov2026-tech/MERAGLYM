@@ -51,12 +51,23 @@ class _Heartbeat:
     The heartbeat runs in its own thread with its own connection, so it keeps
     beating while the main thread is blocked in an adapter or the ETL.
     reap_stale_jobs() uses the missing beat to tell a dead job from a slow one.
+
+    With ``retry_count`` the beat only refreshes that attempt: once the reaper
+    has requeued the job (and raised "retryCount"), this beat no longer keeps a
+    later attempt by another worker looking alive.
     """
 
-    def __init__(self, job_id: int, connect_fn: Callable[[], "psycopg.Connection"], interval: float | None = None):
+    def __init__(
+        self,
+        job_id: int,
+        connect_fn: Callable[[], "psycopg.Connection"],
+        interval: float | None = None,
+        retry_count: int | None = None,
+    ):
         self.job_id = job_id
         self._connect = connect_fn
         self.interval = HEARTBEAT_INTERVAL if interval is None else interval
+        self.retry_count = retry_count
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"job-{job_id}-heartbeat", daemon=True)
 
@@ -76,10 +87,16 @@ class _Heartbeat:
                 if conn is None or conn.closed:
                     conn = self._connect()
                 with conn.cursor() as cur:
-                    cur.execute(
-                        'UPDATE "Job" SET "updatedAt" = %s WHERE id = %s AND status = %s',
-                        (_now(), self.job_id, "RUNNING"),
-                    )
+                    if self.retry_count is None:
+                        cur.execute(
+                            'UPDATE "Job" SET "updatedAt" = %s WHERE id = %s AND status = %s',
+                            (_now(), self.job_id, "RUNNING"),
+                        )
+                    else:
+                        cur.execute(
+                            'UPDATE "Job" SET "updatedAt" = %s WHERE id = %s AND status = %s AND "retryCount" = %s',
+                            (_now(), self.job_id, "RUNNING", self.retry_count),
+                        )
                 conn.commit()
             except Exception as e:  # keep beating; the reaper only acts after STALE_AFTER
                 print(f"Job {self.job_id} heartbeat failed: {e}", flush=True)
@@ -176,6 +193,12 @@ def process_job(
 
     ``heartbeat_connect`` opens the connection used by the job's heartbeat;
     without it no heartbeat runs (tests, one-off runs).
+
+    An attempt is identified by ``retry_count``, the job's "retryCount" when it
+    was claimed. reap_stale_jobs() raises "retryCount" when it requeues a job
+    whose heartbeat stopped, so if this attempt was reaped while it ran, its
+    outcome matches no row: it is discarded (entities included) and the job's
+    state is left to the reaper and to whichever worker claims it next.
     """
     print(f"Processing job {job_id} of type {job_type} (Attempt {retry_count + 1}/{max_retries + 1})", flush=True)
     try:
@@ -188,17 +211,29 @@ def process_job(
             ''', (_now(), _now(), job_id))
         conn.commit()
 
-        heartbeat = _Heartbeat(job_id, heartbeat_connect) if heartbeat_connect else contextlib.nullcontext()
+        heartbeat = (
+            _Heartbeat(job_id, heartbeat_connect, retry_count=retry_count)
+            if heartbeat_connect
+            else contextlib.nullcontext()
+        )
         with heartbeat:
             result = _run_job(conn, job_id, job_type, payload)
 
-        # Mark as completed
+        # Mark as completed, only if this attempt still owns the job.
         with conn.cursor() as cur:
             cur.execute('''
                 UPDATE "Job"
                 SET status = 'COMPLETED', result = %s, "completedAt" = %s, "updatedAt" = %s
-                WHERE id = %s
-            ''', (json.dumps(result, default=str), _now(), _now(), job_id))
+                WHERE id = %s AND status = 'RUNNING' AND "retryCount" = %s
+            ''', (json.dumps(result, default=str), _now(), _now(), job_id, retry_count))
+            owned = cur.rowcount == 1
+        if not owned:
+            # The reaper requeued this job while it ran: drop this attempt's
+            # entities and observations together with its result.
+            conn.rollback()
+            print(f"Job {job_id} attempt {retry_count + 1} was requeued while running; its result was discarded.",
+                  flush=True)
+            return
         conn.commit()
         print(f"Job {job_id} completed successfully.", flush=True)
 
@@ -214,13 +249,20 @@ def process_job(
         else:
             new_status = 'RETRY' if retry_count < max_retries else 'FAILED'
 
+        # Like the COMPLETED update, only while this attempt still owns the job.
+        # PENDING/RETRY are allowed too: the job is still in them if marking it
+        # RUNNING is what failed.
         with conn.cursor() as cur:
             cur.execute('''
                 UPDATE "Job"
                 SET status = %s, error = %s, "updatedAt" = %s, "retryCount" = "retryCount" + 1
-                WHERE id = %s
-            ''', (new_status, error_msg, _now(), job_id))
+                WHERE id = %s AND "retryCount" = %s AND status IN ('PENDING', 'RETRY', 'RUNNING')
+            ''', (new_status, error_msg, _now(), job_id, retry_count))
+            owned = cur.rowcount == 1
         conn.commit()
+        if not owned:
+            print(f"Job {job_id} attempt {retry_count + 1} was requeued while running; its error was discarded.",
+                  flush=True)
 
 
 def reap_stale_jobs(conn, stale_after: float | None = None) -> int:

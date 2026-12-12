@@ -34,6 +34,29 @@ class ArfNode(BaseModel):
             return self.type
         return "folder" if self.children else "url"
 
+def node_key(name: str, parent_id: int | None, url: str | None, by_url: bool) -> tuple:
+    """How a node is matched to its row: (name, parent), plus url when siblings share the name.
+
+    Two sites can share a name in one folder (e.g. "SunCalc" at .net and
+    .org); keying them by URL keeps both. A node with a unique name matches
+    the row with its URL if there is one, else falls back to its name alone,
+    so a changed URL updates it in place.
+    """
+    return (name, parent_id, url) if by_url else (name, parent_id)
+
+
+def duplicate_names(level: list[tuple[int | None, "ArfNode"]]) -> set[tuple[int | None, str]]:
+    """(parent_id, name) pairs that occur more than once in ``level``."""
+    seen: set[tuple[int | None, str]] = set()
+    duplicated: set[tuple[int | None, str]] = set()
+    for parent_id, node in level:
+        pair = (parent_id, node.name)
+        if pair in seen:
+            duplicated.add(pair)
+        seen.add(pair)
+    return duplicated
+
+
 def run_etl(source: str):
     print(f"Starting ETL process from {source}")
     
@@ -59,105 +82,99 @@ def run_etl(source: str):
         raise
         
     with get_db_connection() as conn, conn.cursor() as cur:
-            # We process level by level to allow batch inserts/updates
-            # current_level is a list of tuples: (parent_id, ArfNode)
-            current_level: list[tuple[int | None, ArfNode]] = [(None, root) for root in roots]
-            
-            while current_level:
-                # Group nodes by parent_id for efficient querying
-                parent_ids = list({p_id for p_id, _ in current_level})
-                
-                # Fetch existing nodes for these parents
-                if None in parent_ids:
-                    # Root nodes
-                    cur.execute('SELECT id, name, "parentId" FROM "Node" WHERE "parentId" IS NULL')
-                    existing_roots = cur.fetchall()
-                    # Filter out None and query the rest
-                    other_parents = [p for p in parent_ids if p is not None]
-                    existing_others = []
-                    if other_parents:
-                        cur.execute('SELECT id, name, "parentId" FROM "Node" WHERE "parentId" = ANY(%s)', (other_parents,))
-                        existing_others = cur.fetchall()
-                    existing_nodes = existing_roots + existing_others
-                else:
-                    cur.execute('SELECT id, name, "parentId" FROM "Node" WHERE "parentId" = ANY(%s)', (parent_ids,))
-                    existing_nodes = cur.fetchall()
-                
-                # Map existing nodes by (name, parentId) -> id
-                existing_map = {(row[1], row[2]): row[0] for row in existing_nodes}
-                
-                inserts = []
-                updates = []
-                
-                for parent_id, node in current_level:
-                    key = (node.name, parent_id)
-                    params = (
-                        node.get_type(), node.url, node.description, node.status, node.pricing,
-                        node.bestFor, node.input, node.output, node.opsec, node.opsecNote,
-                        node.localInstall, node.googleDork, node.registration, node.editUrl,
-                        node.api, node.invitationOnly, node.deprecated
-                    )
-                    
-                    if key in existing_map:
-                        node_id = existing_map[key]
-                        updates.append(params + (node_id,))
-                        # We will need the node_id later for children
-                        # Python allows adding attributes to objects dynamically but Pydantic BaseModel does not
-                        # We will maintain a mapping
-                    else:
-                        inserts.append((node.name, parent_id) + params + (datetime.now(UTC),))
-                
-                # Perform bulk updates
-                if updates:
-                    cur.executemany('''
-                        UPDATE "Node"
-                        SET type = %s, url = %s, description = %s, status = %s, pricing = %s,
-                            "bestFor" = %s, input = %s, output = %s, opsec = %s, "opsecNote" = %s,
-                            "localInstall" = %s, "googleDork" = %s, registration = %s, "editUrl" = %s,
-                            api = %s, "invitationOnly" = %s, deprecated = %s
-                        WHERE id = %s
-                    ''', updates)
-                
-                # Perform bulk inserts and retrieve their IDs
-                new_ids_map = {}
-                if inserts:
-                    cur.executemany('''
-                        INSERT INTO "Node" (
-                            name, "parentId", type, url, description, status, pricing,
-                            "bestFor", input, output, opsec, "opsecNote",
-                            "localInstall", "googleDork", registration, "editUrl",
-                            api, "invitationOnly", deprecated, "createdAt"
-                        ) VALUES (
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
-                        ) RETURNING id, name, "parentId"
-                    ''', inserts, returning=True)
-                    
-                    # executemany(returning=True) gives one result set per
-                    # inserted row; iterating the cursor reads only the first,
-                    # which left every other new folder's children without a
-                    # parent. Walk all of them.
-                    while True:
-                        for row in cur.fetchall():
-                            # row is (id, name, parentId)
-                            new_ids_map[(row[1], row[2])] = row[0]
-                        if not cur.nextset():
-                            break
-                
-                # Prepare next level
-                next_level = []
-                for parent_id, node in current_level:
-                    if node.children:
-                        key = (node.name, parent_id)
-                        # The node_id is either in existing_map or new_ids_map
-                        node_id = existing_map.get(key) or new_ids_map.get(key)
-                        for child in node.children:
-                            next_level.append((node_id, child))
-                            
-                current_level = next_level
+        # Process the tree level by level so each level is one batch of
+        # updates and inserts. current_level holds (parent_id, node) pairs.
+        current_level: list[tuple[int | None, ArfNode]] = [(None, root) for root in roots]
 
-            # Commit the transaction once the entire tree is processed
-            conn.commit()
-            
+        while current_level:
+            parent_ids = list({p_id for p_id, _ in current_level})
+            existing_nodes = []
+            if None in parent_ids:
+                cur.execute('SELECT id, name, "parentId", url FROM "Node" WHERE "parentId" IS NULL')
+                existing_nodes += cur.fetchall()
+            other_parents = [p for p in parent_ids if p is not None]
+            if other_parents:
+                cur.execute(
+                    'SELECT id, name, "parentId", url FROM "Node" WHERE "parentId" = ANY(%s)',
+                    (other_parents,),
+                )
+                existing_nodes += cur.fetchall()
+            # Oldest row first, so a lookup that several rows satisfy always
+            # lands on the same one.
+            existing_nodes.sort()
+            by_url: dict[tuple, int] = {}
+            by_name: dict[tuple, int] = {}
+            for node_id, name, parent_id, url in existing_nodes:
+                by_url.setdefault(node_key(name, parent_id, url, True), node_id)
+                by_name.setdefault(node_key(name, parent_id, url, False), node_id)
+
+            duplicated = duplicate_names(current_level)
+            keys: list[tuple] = []
+            matched: dict[tuple, int] = {}  # node key -> existing row id
+            updates: dict[int, tuple] = {}  # node id -> params; a later duplicate wins
+            inserts: dict[tuple, tuple] = {}  # node key -> row; a later duplicate wins
+            for parent_id, node in current_level:
+                is_duplicated = (parent_id, node.name) in duplicated
+                key = node_key(node.name, parent_id, node.url, is_duplicated)
+                keys.append(key)
+                # A row with the same URL is this node even when the name is
+                # unique here: the folder may still hold a same-named row that
+                # a removed sibling left behind, and that one must stay as it is.
+                existing_id = by_url.get(node_key(node.name, parent_id, node.url, True))
+                if existing_id is None and not is_duplicated:
+                    existing_id = by_name.get(key)
+                params = (
+                    node.get_type(), node.url, node.description, node.status, node.pricing,
+                    node.bestFor, node.input, node.output, node.opsec, node.opsecNote,
+                    node.localInstall, node.googleDork, node.registration, node.editUrl,
+                    node.api, node.invitationOnly, node.deprecated,
+                )
+                if existing_id is not None:
+                    matched[key] = existing_id
+                    updates[existing_id] = params
+                else:
+                    inserts[key] = (node.name, parent_id, *params, datetime.now(UTC))
+
+            if updates:
+                cur.executemany('''
+                    UPDATE "Node"
+                    SET type = %s, url = %s, description = %s, status = %s, pricing = %s,
+                        "bestFor" = %s, input = %s, output = %s, opsec = %s, "opsecNote" = %s,
+                        "localInstall" = %s, "googleDork" = %s, registration = %s, "editUrl" = %s,
+                        api = %s, "invitationOnly" = %s, deprecated = %s
+                    WHERE id = %s
+                ''', [(*params, node_id) for node_id, params in updates.items()])
+
+            node_ids = dict(matched)
+            if inserts:
+                cur.executemany('''
+                    INSERT INTO "Node" (
+                        name, "parentId", type, url, description, status, pricing,
+                        "bestFor", input, output, opsec, "opsecNote",
+                        "localInstall", "googleDork", registration, "editUrl",
+                        api, "invitationOnly", deprecated, "createdAt"
+                    ) VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    ) RETURNING id
+                ''', list(inserts.values()), returning=True)
+                # executemany(returning=True) gives one result set per inserted
+                # row, in the order of the rows; walk all of them.
+                inserted_keys = iter(inserts)
+                while True:
+                    for (node_id,) in cur.fetchall():
+                        node_ids[next(inserted_keys)] = node_id
+                    if not cur.nextset():
+                        break
+
+            current_level = [
+                (node_ids[key], child)
+                for key, (_, node) in zip(keys, current_level, strict=True)
+                for child in node.children or []
+            ]
+
+        # Commit the transaction once the entire tree is processed
+        conn.commit()
+
     print("ETL process completed successfully.")
 
 if __name__ == "__main__":

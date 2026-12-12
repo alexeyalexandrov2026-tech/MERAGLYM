@@ -107,6 +107,7 @@ async def test_metadata_rejects_paths_outside_upload_dir(tmp_path, monkeypatch):
 class _Cur:
     def __init__(self, row):
         self.row, self.queries, self.params = row, [], []
+        self.rowcount = 1  # every UPDATE finds the job
 
     def execute(self, q, p=None):
         self.queries.append(q)

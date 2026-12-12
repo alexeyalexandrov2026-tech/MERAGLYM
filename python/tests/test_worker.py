@@ -7,6 +7,7 @@ class DummyCursor:
     def __init__(self):
         self.queries = []
         self.params = []
+        self.rowcount = 1  # every UPDATE finds the job (no other worker took it)
 
     def execute(self, query, params=None):
         self.queries.append(query)
