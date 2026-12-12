@@ -2,51 +2,42 @@ import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { getPrisma } from "@/lib/prisma";
 import { buildJobPayload } from "@/lib/jobAdapters";
-import { checkAdminRateLimited } from "@/lib/jobsAuth";
+import { authFailureResponse, identify, requireRole, roleAtLeast } from "@/lib/auth";
+import { writeAudit } from "@/lib/audit";
+import { caseProblemForJob, jobScope, parseId } from "@/lib/cases";
 
 export const dynamic = "force-dynamic";
 
 const RATE_PER_MINUTE = Number(process.env.JOBS_RATE_PER_MINUTE ?? 10);
 const MAX_QUEUED = Number(process.env.JOBS_MAX_QUEUED ?? 50);
+const NO_STORE = { "cache-control": "no-store" };
 
 /**
- * List the 50 most recently updated jobs. Without a valid admin token only
- * status metadata is returned; payloads, results and errors (which can contain
- * personal data) require the token.
+ * Job counts by status for everyone; for an ANALYST or ADMIN also the 50 most
+ * recently updated jobs they may see, with payloads and errors but without
+ * results. A result can hold personal data and is read one job at a time at
+ * GET /api/jobs/<id>, which records the read in the audit log.
  */
 export async function GET(request: Request) {
   try {
-    const auth = await checkAdminRateLimited(request, { countFailures: false });
-    const authorized = auth === "ok";
+    const { actor } = await identify(request, { readOnly: true });
     const prisma = await getPrisma();
-    const jobs = await prisma.job.findMany({
-      orderBy: {
-        updatedAt: "desc",
-      },
-      take: 50,
-    });
+    const grouped = await prisma.job.groupBy({ by: ["status"], _count: { _all: true } });
+    const counts = Object.fromEntries(grouped.map((row) => [row.status, row._count._all]));
 
-    if (authorized) {
-      return NextResponse.json(jobs, { headers: { "cache-control": "no-store" } });
+    if (!actor || !roleAtLeast(actor.role, "ANALYST")) {
+      return NextResponse.json({ counts, jobs: null }, { headers: NO_STORE });
     }
-    const redacted = jobs.map((job) => ({
-      id: job.id,
-      type: job.type,
-      status: job.status,
-      payload: null,
-      result: null,
-      error: job.error ? "[hidden — admin token required]" : null,
-      startedAt: job.startedAt,
-      completedAt: job.completedAt,
-      retryCount: job.retryCount,
-      maxRetries: job.maxRetries,
-      createdAt: job.createdAt,
-      updatedAt: job.updatedAt,
-      redacted: true,
-    }));
-    return NextResponse.json(redacted, {
-      headers: { "cache-control": "no-store", "x-admin-auth": auth },
+    const jobs = await prisma.job.findMany({
+      where: jobScope(actor),
+      orderBy: { updatedAt: "desc" },
+      take: 50,
+      omit: { result: true },
     });
+    return NextResponse.json(
+      { counts, jobs: jobs.map((job) => ({ ...job, result: null, hasResult: job.status === "COMPLETED" })) },
+      { headers: NO_STORE },
+    );
   } catch (error) {
     console.error("Error fetching jobs:", error);
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
@@ -55,20 +46,13 @@ export async function GET(request: Request) {
 
 /**
  * Queue an OSINT adapter run for the Python worker.
- * Body: { "adapter": "<identifier>", "target": "<value>" }
- * Header: x-admin-token: <JOBS_ADMIN_TOKEN>
+ * Body: { "adapter": "<identifier>", "target": "<value>", "caseId": <open case> }
+ * Needs the ANALYST role (or the admin token, with which caseId may be left out).
  */
 export async function POST(request: Request) {
-  const auth = await checkAdminRateLimited(request);
-  if (auth === "disabled") {
-    return NextResponse.json({ error: "Job creation is disabled (JOBS_ADMIN_TOKEN not configured)" }, { status: 503 });
-  }
-  if (auth === "locked") {
-    return NextResponse.json({ error: "Too many failed attempts, try again later" }, { status: 429 });
-  }
-  if (auth !== "ok") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireRole(request, "ANALYST");
+  if (!auth.ok) return authFailureResponse(auth.failure);
+  const { actor } = auth;
 
   let body: unknown;
   try {
@@ -76,14 +60,29 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Body must be JSON" }, { status: 400 });
   }
-  const { adapter, target } = (body ?? {}) as { adapter?: unknown; target?: unknown };
+  const { adapter, target, caseId: rawCaseId } = (body ?? {}) as {
+    adapter?: unknown;
+    target?: unknown;
+    caseId?: unknown;
+  };
   const built = buildJobPayload(adapter, target);
   if (!built.ok) {
     return NextResponse.json({ error: built.error }, { status: 400 });
   }
+  const caseId = rawCaseId === undefined || rawCaseId === null ? null : parseId(rawCaseId);
+  if (rawCaseId !== undefined && rawCaseId !== null && caseId === null) {
+    return NextResponse.json({ error: "caseId must be a positive integer" }, { status: 400 });
+  }
 
   try {
     const prisma = await getPrisma();
+    const found =
+      caseId === null
+        ? null
+        : await prisma.case.findUnique({ where: { id: caseId }, select: { ownerId: true, status: true } });
+    const problem = caseProblemForJob(actor, caseId, found);
+    if (problem) return NextResponse.json({ error: problem.error }, { status: problem.status });
+
     const since = new Date(Date.now() - 60_000);
     const [recent, queued] = await Promise.all([
       prisma.job.count({ where: { createdAt: { gte: since } } }),
@@ -99,12 +98,24 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `Queue is full (${queued} jobs waiting)` }, { status: 429 });
     }
 
-    const job = await prisma.job.create({
-      data: {
-        type: "run_adapter",
-        status: "PENDING",
-        payload: built.payload as Prisma.InputJsonValue,
-      },
+    const job = await prisma.$transaction(async (tx) => {
+      const created = await tx.job.create({
+        data: {
+          type: "run_adapter",
+          status: "PENDING",
+          payload: built.payload as Prisma.InputJsonValue,
+          createdById: actor.userId,
+          caseId,
+        },
+      });
+      await writeAudit(tx, request, actor, {
+        action: "job.create",
+        targetType: "Job",
+        targetId: created.id,
+        caseId,
+        details: { adapter: String(built.payload.adapter_identifier) },
+      });
+      return created;
     });
     return NextResponse.json(job, { status: 201 });
   } catch (error) {

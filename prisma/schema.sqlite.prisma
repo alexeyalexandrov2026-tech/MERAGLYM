@@ -53,9 +53,17 @@ model Job {
   completedAt DateTime?
   retryCount  Int       @default(0)
   maxRetries  Int       @default(3)
+  // Who queued the job and for which case (src/lib/auth.ts). Both are empty
+  // for jobs queued with the admin token or before accounts existed.
+  createdById String?
+  createdBy   AppUser?  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  caseId      Int?
+  case        Case?     @relation(fields: [caseId], references: [id], onDelete: SetNull)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
+  @@index([createdById])
+  @@index([caseId])
   @@index([status, createdAt])
 }
 
@@ -176,4 +184,58 @@ model AdminAuthThrottle {
   expiresAt DateTime
 
   @@index([expiresAt])
+}
+
+// A person who signs in with Supabase Auth (AUTH_MODE=supabase). `id` is the
+// Supabase user id (the JWT `sub`); there is no foreign key into the `auth`
+// schema. Roles: VIEWER (catalog and search), ANALYST (own cases and jobs),
+// ADMIN (everything, plus users, catalog refresh and data deletion).
+model AppUser {
+  id         String    @id
+  email      String
+  role       String    @default("VIEWER") // VIEWER, ANALYST, ADMIN
+  createdAt  DateTime  @default(now())
+  disabledAt DateTime?
+
+  cases Case[]
+  jobs  Job[]
+
+  @@index([email])
+}
+
+// An investigation. Every job an analyst queues belongs to an open case, and a
+// case records the legal basis for collecting data about its subject.
+model Case {
+  id         Int       @id @default(autoincrement())
+  title      String
+  legalBasis String
+  // Empty when the case was opened with the admin token (AUTH_MODE=token).
+  ownerId    String?
+  owner      AppUser?  @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  status     String    @default("OPEN") // OPEN, CLOSED
+  createdAt  DateTime  @default(now())
+  closedAt   DateTime?
+
+  jobs Job[]
+
+  @@index([ownerId, status])
+}
+
+// Who did what to which record, and when (src/lib/audit.ts). actorId has no
+// foreign key so entries outlive the account. Kept AUDIT_RETENTION_DAYS days
+// (python/meraglym/etl/worker.py, purge_expired).
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  at         DateTime @default(now())
+  actorId    String?
+  actorEmail String?
+  action     String // e.g. "job.create", "job.view_result", "case.close"
+  targetType String?
+  targetId   String?
+  caseId     Int?
+  ip         String?
+  details    Json?
+
+  @@index([at])
+  @@index([actorId, at])
 }

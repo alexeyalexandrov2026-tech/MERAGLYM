@@ -137,11 +137,15 @@ jobs:
 
       - name: Worker runs a queued job
         run: |
+          case_id=$(curl -fsS -X POST -H "x-admin-token: $JOBS_ADMIN_TOKEN" -H 'content-type: application/json' \
+            -d '{"title":"CI smoke test","legalBasis":"Synthetic test data, no real person"}' http://127.0.0.1:3000/api/cases | jq -r .id)
           id=$(curl -fsS -X POST -H "x-admin-token: $JOBS_ADMIN_TOKEN" -H 'content-type: application/json' \
-            -d '{"adapter":"holehe_recon","target":"someone@example.com"}' http://127.0.0.1:3000/api/jobs | jq -r .id)
-          echo "job $id"
+            -d "{\"adapter\":\"holehe_recon\",\"target\":\"someone@example.com\",\"caseId\":$case_id}" http://127.0.0.1:3000/api/jobs | jq -r .id)
+          echo "case $case_id, job $id"
+          # Without credentials only counts by status come back.
+          curl -fsS http://127.0.0.1:3000/api/jobs | jq -e '.jobs == null and (.counts | type == "object")'
           for i in $(seq 1 60); do
-            job=$(curl -fsS -H "x-admin-token: $JOBS_ADMIN_TOKEN" http://127.0.0.1:3000/api/jobs | jq -c ".[] | select(.id == $id)")
+            job=$(curl -fsS -H "x-admin-token: $JOBS_ADMIN_TOKEN" http://127.0.0.1:3000/api/jobs | jq -c ".jobs[] | select(.id == $id)")
             status=$(echo "$job" | jq -r .status)
             [ "$status" = PENDING ] || [ "$status" = RUNNING ] || break
             sleep 2
@@ -151,6 +155,7 @@ jobs:
           # at once with a classified error rather than leave it queued.
           [ "$status" = FAILED ]
           echo "$job" | jq -e '.error | startswith("EXTERNAL_DEPENDENCY_UNAVAILABLE")'
+          curl -fsS -H "x-admin-token: $JOBS_ADMIN_TOKEN" http://127.0.0.1:3000/api/jobs/$id | jq -e ".caseId == $case_id"
 
       - name: Service logs
         if: always()

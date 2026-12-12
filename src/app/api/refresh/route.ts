@@ -1,28 +1,21 @@
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 import { checkArfSource, ingestArf, type PrismaNodeClient } from "@/lib/etl/ingestArf";
-import { checkAdminRateLimited } from "@/lib/jobsAuth";
+import { authFailureResponse, requireRole } from "@/lib/auth";
+import { writeAudit } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Re-ingest the OSINT framework tree into the database (admin only: same
- * JOBS_ADMIN_TOKEN as /api/jobs, header `x-admin-token`). Defaults to the
+ * Re-ingest the OSINT framework tree into the database. ADMIN only (the admin
+ * token in AUTH_MODE=token); recorded in the audit log. Defaults to the
  * bundled snapshot (public/arf.json); `?source=<https URL>` overrides it, on a
  * host from ARF_SOURCE_HOSTS (default raw.githubusercontent.com), with a time
  * limit and a size cap. Local file paths are not accepted from the network.
  */
 export async function POST(request: Request) {
-  const auth = await checkAdminRateLimited(request);
-  if (auth === "disabled") {
-    return NextResponse.json({ error: "Refresh is disabled (JOBS_ADMIN_TOKEN not configured)" }, { status: 503 });
-  }
-  if (auth === "locked") {
-    return NextResponse.json({ error: "Too many failed attempts, try again later" }, { status: 429 });
-  }
-  if (auth !== "ok") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireRole(request, "ADMIN");
+  if (!auth.ok) return authFailureResponse(auth.failure);
   try {
     const url = new URL(request.url);
     const source = url.searchParams.get("source") ?? undefined;
@@ -36,6 +29,11 @@ export async function POST(request: Request) {
       source,
     });
 
+    await writeAudit(prisma, request, auth.actor, {
+      action: "catalog.refresh",
+      targetType: "Node",
+      details: { source: source ?? "bundled", ...result },
+    });
     return NextResponse.json({ status: "ok", ...result });
   } catch (error) {
     console.error("Error refreshing sources:", error);
