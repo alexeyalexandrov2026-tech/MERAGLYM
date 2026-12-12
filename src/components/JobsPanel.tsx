@@ -13,6 +13,15 @@ type JobRow = Omit<Job, "payload" | "result"> & {
 
 const TOKEN_KEY = "meraglym.jobsAdminToken";
 
+/** Russian wording of the worker-host requirements listed in jobAdapters.ts. */
+const REQUIRES_RU: Record<string, string> = {
+  "RU IP / RU_PROXY_URL": "российский IP / RU_PROXY_URL",
+  "GHunt session": "сессия GHunt",
+  "ETH: ETHERSCAN_API_KEY": "ETH: ETHERSCAN_API_KEY",
+  "public IPs disabled by default": "публичные IP по умолчанию отключены",
+  "OPENCTI_URL + OPENCTI_TOKEN": "OPENCTI_URL + OPENCTI_TOKEN",
+};
+
 const mono: React.CSSProperties = { fontFamily: "var(--font-mono)" };
 const inputStyle: React.CSSProperties = {
   ...mono,
@@ -65,7 +74,7 @@ function resultSummary(result: unknown): ResultSummary {
 }
 
 export default function JobsPanel() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [token, setToken] = useState("");
@@ -157,6 +166,9 @@ export default function JobsPanel() {
 
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "40px", overflowY: "auto" }}>
+      <p style={{ margin: "0 0 16px", color: "var(--text-secondary)", fontSize: "13px", lineHeight: 1.5, maxWidth: "720px" }}>
+        {t("jobsPanel.adminNote")}
+      </p>
       <form
         onSubmit={submit}
         style={{
@@ -220,7 +232,7 @@ export default function JobsPanel() {
           </button>
           {adapter.requires && (
             <span style={{ ...mono, fontSize: "11px", color: "var(--text-secondary)" }}>
-              {t("jobsPanel.requires")} {adapter.requires}
+              {t("jobsPanel.requires")} {locale === "ru" ? REQUIRES_RU[adapter.requires] ?? adapter.requires : adapter.requires}
             </span>
           )}
           {message && (

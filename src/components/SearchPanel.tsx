@@ -4,10 +4,11 @@ import React, { useState, useEffect, useCallback } from "react";
 import type { Node } from "@prisma/client";
 import { useI18n } from "@/lib/i18nContext";
 import { isWebUrl } from "@/lib/url";
+import ToolBadges from "./ToolBadges";
 
-export default function SearchPanel() {
-  const { t } = useI18n();
-  const [query, setQuery] = useState("");
+export default function SearchPanel({ initialQuery = "" }: { initialQuery?: string }) {
+  const { t, locale } = useI18n();
+  const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<Node[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -16,7 +17,7 @@ export default function SearchPanel() {
     setLoading(true);
     setSearched(true);
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&lang=${locale}`);
       if (res.ok) {
         const data = await res.json();
         setResults(data);
@@ -26,7 +27,7 @@ export default function SearchPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
@@ -65,6 +66,7 @@ export default function SearchPanel() {
             outline: "none"
           }}
         />
+        <div style={{ marginTop: "8px", fontSize: "12px", color: "var(--text-secondary)" }}>{t("searchPanel.hint")}</div>
       </div>
 
       <div style={{ flex: 1, overflowY: "auto", borderTop: "1px solid var(--border-primary)", paddingTop: "20px" }}>
@@ -94,13 +96,19 @@ export default function SearchPanel() {
                     {node.name}
                   </div>
                   <div style={{ fontSize: "10px", color: "var(--text-secondary)", background: "rgba(255,255,255,0.05)", padding: "2px 6px", borderRadius: "2px" }}>
-                    {node.type.toUpperCase()}
+                    {node.type === "folder" ? t("searchPanel.typeFolder") : t("searchPanel.typeTool")}
                   </div>
                 </div>
                 
                 {node.description && (
                   <div style={{ fontSize: "14px", color: "var(--text-secondary)", lineHeight: 1.5, marginBottom: "12px" }}>
                     {node.description}
+                  </div>
+                )}
+
+                {node.type !== "folder" && (
+                  <div style={{ marginBottom: "12px" }}>
+                    <ToolBadges node={node} />
                   </div>
                 )}
                 

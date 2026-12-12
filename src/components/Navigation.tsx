@@ -18,7 +18,7 @@ export default function Navigation({ currentView, onViewChange }: NavigationProp
 
   return (
     <div
-      className="gotham-panel"
+      className="gotham-panel nav-bar"
       style={{
         width: "60px",
         height: "100%",
@@ -60,6 +60,7 @@ export default function Navigation({ currentView, onViewChange }: NavigationProp
         return (
           <div
             key={item.id}
+            className="nav-item"
             title={item.label}
             onClick={() => onViewChange(item.id)}
             style={{
