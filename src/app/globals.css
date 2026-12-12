@@ -147,6 +147,15 @@ h1, h2, h3, h4, h5, h6 {
   font-family: var(--font-mono);
   color: var(--text-secondary);
 }
+.language-switch .user-button {
+  background: transparent;
+  color: var(--text-accent);
+  border: 1px solid var(--border-highlight);
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
 .language-switch select {
   background: var(--bg-primary);
   color: var(--text-accent);

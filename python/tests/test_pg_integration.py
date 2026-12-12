@@ -2,7 +2,7 @@
 
 Set TEST_DATABASE_URL to a disposable database to run them (CI starts a
 postgres service for this). Each test works in its own temporary schema, whose
-"Job" and "Entity" tables mirror prisma/schema.prisma, including the
+tables mirror prisma/schema.prisma (keep them in step with its migrations), including the
 (type, value) unique key that the mocked-cursor tests cannot exercise.
 """
 import os
@@ -46,6 +46,43 @@ CREATE TABLE "Node" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX "Node_parentId_idx" ON "Node"("parentId");
+CREATE TYPE "UserRole" AS ENUM ('VIEWER', 'ANALYST', 'ADMIN');
+CREATE TYPE "CaseStatus" AS ENUM ('OPEN', 'CLOSED');
+CREATE TABLE "AppUser" (
+    id UUID PRIMARY KEY,
+    email TEXT NOT NULL,
+    role "UserRole" NOT NULL DEFAULT 'VIEWER',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "lastSeenAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL
+);
+CREATE INDEX "AppUser_email_idx" ON "AppUser"(email);
+CREATE TABLE "Case" (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    "legalBasis" TEXT NOT NULL,
+    "ownerId" UUID NOT NULL REFERENCES "AppUser"(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    status "CaseStatus" NOT NULL DEFAULT 'OPEN',
+    "closedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL
+);
+CREATE INDEX "Case_ownerId_status_idx" ON "Case"("ownerId", status);
+CREATE TABLE "AuditLog" (
+    id SERIAL PRIMARY KEY,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "actorId" UUID,
+    "actorEmail" TEXT,
+    "actorRole" TEXT,
+    action TEXT NOT NULL,
+    "objectType" TEXT,
+    "objectId" TEXT,
+    "caseId" INTEGER,
+    ip TEXT,
+    details JSONB
+);
+CREATE INDEX "AuditLog_createdAt_idx" ON "AuditLog"("createdAt");
 CREATE TABLE "Job" (
     id SERIAL PRIMARY KEY,
     type TEXT NOT NULL,
@@ -58,8 +95,12 @@ CREATE TABLE "Job" (
     "retryCount" INTEGER NOT NULL DEFAULT 0,
     "maxRetries" INTEGER NOT NULL DEFAULT 3,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+    "createdById" UUID REFERENCES "AppUser"(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    "caseId" INTEGER REFERENCES "Case"(id) ON DELETE SET NULL ON UPDATE CASCADE
 );
+CREATE INDEX "Job_createdById_idx" ON "Job"("createdById");
+CREATE INDEX "Job_caseId_idx" ON "Job"("caseId");
 CREATE TABLE "Entity" (
     id SERIAL PRIMARY KEY,
     type TEXT NOT NULL,
@@ -524,3 +565,119 @@ def test_arf_ingest_unique_name_keeps_to_its_own_url_row(db, monkeypatch, tmp_pa
     for _ in range(2):
         assert run("https://suncalc.org/") == [
             ("https://suncalc.net/", "run 2"), ("https://suncalc.org/", "run 1")]
+
+
+# --- Retention: purge_expired -----------------------------------------------------------------
+
+USER_ID = "11111111-1111-4111-8111-111111111111"
+
+
+def _seed_retention(conn):
+    """Old and recent jobs, observations, entities and audit rows (synthetic values only)."""
+    old = _utc(minutes_ago=200 * 24 * 60)  # 200 days ago
+    very_old = _utc(minutes_ago=800 * 24 * 60)  # 800 days ago
+    recent = _utc(minutes_ago=60)
+    with conn.cursor() as cur:
+        cur.execute(
+            'INSERT INTO "AppUser" (id, email, role, "updatedAt") VALUES (%s, %s, %s, NOW())',
+            (USER_ID, "analyst@example.test", "ANALYST"),
+        )
+        cur.execute(
+            'INSERT INTO "Case" (title, "legalBasis", "ownerId", "updatedAt") '
+            "VALUES ('Synthetic case', 'Synthetic legal basis for tests', %s, NOW()) RETURNING id",
+            (USER_ID,),
+        )
+        case_id = cur.fetchone()[0]
+        jobs = {}
+        for name, status, created in [
+            ("old_done", "COMPLETED", old),
+            ("old_failed", "FAILED", old),
+            ("old_pending", "PENDING", old),
+            ("recent_done", "COMPLETED", recent),
+        ]:
+            cur.execute(
+                'INSERT INTO "Job" (type, status, payload, result, error, "createdAt", "updatedAt", '
+                '"createdById", "caseId") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id',
+                (
+                    "run_adapter",
+                    status,
+                    Jsonb({"adapter_identifier": "fake", "value": "target@example.test"}),
+                    Jsonb({"count": 1}) if status == "COMPLETED" else None,
+                    "boom" if status == "FAILED" else None,
+                    created,
+                    created,
+                    USER_ID,
+                    case_id,
+                ),
+            )
+            jobs[name] = cur.fetchone()[0]
+        entities = {}
+        for name, updated in [("stale", old), ("mixed", old), ("fresh_only", recent), ("touched", recent)]:
+            cur.execute(
+                'INSERT INTO "Entity" (type, value, "createdAt", "updatedAt") VALUES (%s, %s, %s, %s) RETURNING id',
+                ("Email", f"{name}@example.test", old, updated),
+            )
+            entities[name] = cur.fetchone()[0]
+        for entity, created in [
+            ("stale", old),
+            ("mixed", old),
+            ("mixed", recent),
+            ("fresh_only", recent),
+            ("touched", old),
+        ]:
+            cur.execute(
+                'INSERT INTO "Observation" ("entityId", payload, "createdAt") VALUES (%s, %s, %s)',
+                (entities[entity], Jsonb({"job_id": 0}), created),
+            )
+        for action, created in [("job.create", very_old), ("job.create", old), ("job.result.view", recent)]:
+            cur.execute(
+                'INSERT INTO "AuditLog" (action, "createdAt", "actorId", "caseId") VALUES (%s, %s, %s, %s)',
+                (action, created, USER_ID, case_id),
+            )
+    conn.commit()
+    return jobs, entities
+
+
+def test_purge_clears_old_finished_jobs_and_deletes_expired_observations(db):
+    conn, _ = db
+    jobs, entities = _seed_retention(conn)
+
+    counts = worker.purge_expired(conn, data_retention_days=180, audit_retention_days=730)
+
+    assert counts == {"jobs": 2, "observations": 3, "entities": 1, "audit": 1}
+    state = {
+        row[0]: row[1:]
+        for row in _rows(conn, 'SELECT id, status, payload, result, error, "createdById", "caseId" FROM "Job"')
+    }
+    for name in ("old_done", "old_failed"):
+        _status, payload, result, error, created_by, case_id = state[jobs[name]]
+        assert (payload, result, error) == (None, None, None)
+        assert str(created_by) == USER_ID and case_id is not None  # who and why stay
+    # Unfinished and recent jobs keep their data.
+    assert state[jobs["old_pending"]][1] is not None
+    assert state[jobs["recent_done"]][1:3] == ({"adapter_identifier": "fake", "value": "target@example.test"}, {"count": 1})
+
+    remaining = {row[0] for row in _rows(conn, 'SELECT id FROM "Entity"')}
+    # "stale" lost its only observation and is gone; "mixed" keeps its recent one;
+    # "touched" lost its observation but was updated recently (a job just resolved it).
+    assert remaining == {entities["mixed"], entities["fresh_only"], entities["touched"]}
+    per_entity = dict(_rows(conn, 'SELECT "entityId", count(*) FROM "Observation" GROUP BY "entityId"'))
+    assert per_entity == {entities["mixed"]: 1, entities["fresh_only"]: 1}
+
+    actions = sorted(row[0] for row in _rows(conn, 'SELECT action FROM "AuditLog"'))
+    assert actions == ["job.create", "job.result.view"]  # only the 800-day-old entry went
+
+
+def test_purge_is_idempotent_and_can_be_turned_off(db):
+    conn, _ = db
+    _seed_retention(conn)
+
+    assert worker.purge_expired(conn, data_retention_days=0, audit_retention_days=0) == {
+        "jobs": 0, "observations": 0, "entities": 0, "audit": 0,
+    }
+    assert _rows(conn, 'SELECT count(*) FROM "Observation"')[0][0] == 5
+
+    worker.purge_expired(conn, data_retention_days=180, audit_retention_days=730)
+    assert worker.purge_expired(conn, data_retention_days=180, audit_retention_days=730) == {
+        "jobs": 0, "observations": 0, "entities": 0, "audit": 0,
+    }

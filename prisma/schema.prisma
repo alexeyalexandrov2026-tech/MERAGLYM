@@ -47,8 +47,86 @@ model Job {
   maxRetries  Int      @default(3)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  // Who queued the job and for which case (src/app/api/jobs/route.ts). Null for
+  // jobs queued before access control existed.
+  createdById String?  @db.Uuid
+  createdBy   AppUser? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  caseId      Int?
+  case        Case?    @relation(fields: [caseId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
+  @@index([createdById])
+  @@index([caseId])
+}
+
+// --- Access control and audit (src/lib/auth.ts) -------------------------------
+
+enum UserRole {
+  VIEWER  // catalog and search
+  ANALYST // own cases, their jobs and results
+  ADMIN   // everything, plus users, /api/refresh and data deletion
+}
+
+enum CaseStatus {
+  OPEN
+  CLOSED
+}
+
+// An application user. `id` is the Supabase `auth.users.id` (the JWT `sub`); in
+// AUTH_MODE=token the admin token acts as one fixed user (TOKEN_ADMIN_ID).
+model AppUser {
+  id         String    @id @db.Uuid
+  email      String
+  role       UserRole  @default(VIEWER)
+  isActive   Boolean   @default(true)
+  lastSeenAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  cases Case[]
+  jobs  Job[]
+
+  @@index([email])
+}
+
+// The reason personal data is processed: every job a user queues belongs to an
+// open case with a stated legal basis.
+model Case {
+  id         Int        @id @default(autoincrement())
+  title      String
+  legalBasis String
+  ownerId    String     @db.Uuid
+  owner      AppUser    @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  status     CaseStatus @default(OPEN)
+  closedAt   DateTime?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  jobs Job[]
+
+  @@index([ownerId, status])
+}
+
+// Who did what, when, from where. Rows are written by the web app and deleted
+// only by the worker's retention pass (AUDIT_RETENTION_DAYS). Actor and case
+// are plain columns, not foreign keys, so an entry outlives what it describes.
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  createdAt  DateTime @default(now())
+  actorId    String?  @db.Uuid
+  actorEmail String?
+  actorRole  String?
+  action     String   // e.g. "job.create", "job.result.view", "case.update"
+  objectType String?
+  objectId   String?
+  caseId     Int?
+  ip         String?
+  details    Json?
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([caseId])
+  @@index([action, createdAt])
 }
 
 enum Region {

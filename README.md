@@ -311,15 +311,50 @@ npm run i18n:ru -- merge todo.tsv done.tsv
 The **Jobs** panel queues OSINT adapter runs for the Python worker
 (`python -m meraglym.etl.worker`), which polls the `Job` table.
 
-- `POST /api/jobs` with header `x-admin-token: <JOBS_ADMIN_TOKEN>` and body
-  `{"adapter": "<identifier>", "target": "<value>"}` creates a `PENDING` job.
+- `POST /api/jobs` with body `{"adapter": "<identifier>", "target": "<value>",
+  "caseId": <id>}` creates a `PENDING` job (role ANALYST; see *Access control*).
   Adapters and input validation live in `src/lib/jobAdapters.ts`.
-- `GET /api/jobs` lists the latest 50 jobs; targets, results and errors are
-  only returned with a valid admin token.
-- `JOBS_ADMIN_TOKEN` (>= 16 chars) is a Worker secret; without it job creation
-  is disabled (503). Rate limits: `JOBS_RATE_PER_MINUTE` (default 10, global)
-  and `JOBS_MAX_QUEUED` (default 50). Repeated wrong tokens are locked out for
-  10 minutes per client IP.
+- `GET /api/jobs` lists the latest 50 jobs the caller may see, with result
+  counts but not the observations; anonymous callers and VIEWERs get queue
+  counts only. `GET /api/jobs/<id>` returns one job with its full result and
+  writes a `job.result.view` audit entry.
+- Rate limits: `JOBS_RATE_PER_MINUTE` (default 10, global) and
+  `JOBS_MAX_QUEUED` (default 50).
+
+## Access control and audit
+
+`AUTH_MODE` chooses how callers are identified (`src/lib/auth.ts`):
+
+- **`token`** (default; Docker, desktop): the shared `JOBS_ADMIN_TOKEN`
+  (>= 16 chars), sent as `x-admin-token` (or `Authorization: Bearer`). It acts
+  as one ADMIN; without it job creation and `/api/refresh` answer 503. Repeated
+  wrong tokens are locked out for 10 minutes per client IP. A case is optional
+  for jobs queued with the token.
+- **`supabase`**: each person signs in with Supabase Auth (email and password,
+  through `POST /api/auth/login`; the session lives in httpOnly cookies on this
+  site, so the browser never talks to Supabase and the CSP stays `'self'`). API
+  clients may send the Supabase access token as `Authorization: Bearer`.
+  Tokens are verified against the project's JWKS
+  (`<SUPABASE_URL>/auth/v1/.well-known/jwks.json`), so the project needs
+  asymmetric JWT signing keys (ES256/RS256); legacy HS256 tokens are refused.
+  Settings: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (or `SUPABASE_ANON_KEY`),
+  optionally `SUPABASE_JWT_ISSUER` / `SUPABASE_JWKS_URL`, and
+  `AUTH_BOOTSTRAP_ADMIN_EMAIL`: that address becomes ADMIN on its first sign-in
+  (its email must be confirmed; keep "Confirm email" on in Supabase).
+
+| Role | May |
+| --- | --- |
+| VIEWER (every new account) | the catalog and search (also open to anonymous visitors) |
+| ANALYST | open cases (`/api/cases`), queue jobs in their own open cases, read those jobs' results |
+| ADMIN | everything, plus users (`/api/admin/users`), the audit log (`/api/admin/audit`), `/api/refresh` and `DELETE /api/entities/<id>` |
+
+Every job belongs to a **case** with a stated legal basis; a closed case takes
+no new jobs. Sign-ins, case changes, job creation, result views, user changes,
+deletions and refused requests are written to the `AuditLog` table (actor,
+action, object, case, client address). The worker's retention pass clears the
+targets and results of finished jobs after `DATA_RETENTION_DAYS` (180) and
+deletes audit entries after `AUDIT_RETENTION_DAYS` (730); see
+`python/README.md`.
 
 ## Intelligence layer (Python)
 
@@ -334,6 +369,7 @@ the desktop build needs no Python runtime.
 | --- | --- |
 | `src/app` | Next.js App Router pages and API routes |
 | `src/lib/prisma.ts` | Mode-aware Prisma client (SQLite / Postgres) |
+| `src/lib/auth.ts`, `src/lib/roles.ts`, `src/lib/audit.ts` | Sign-in (token or Supabase), roles and permissions, audit log |
 | `src/lib/etl/ingestArf.ts` | TypeScript ARF tree ETL |
 | `prisma/schema.prisma` | Postgres schema |
 | `prisma/schema.sqlite.prisma` | SQLite schema (desktop build) |

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import type { Node } from "@prisma/client";
 import type { Locale } from "@/lib/i18n";
 import type { CategorySummary } from "@/lib/catalog";
@@ -11,7 +11,11 @@ import SearchPanel from "./SearchPanel";
 import JobsPanel from "./JobsPanel";
 import HomeView from "./HomeView";
 import CategoryView from "./CategoryView";
+import CasesPanel from "./CasesPanel";
+import UsersPanel from "./UsersPanel";
+import LoginPanel from "./LoginPanel";
 import { useI18n } from "@/lib/i18nContext";
+import { fetchMe, type Me } from "@/lib/clientAuth";
 
 interface DashboardProps {
   initialNodes: Node[];
@@ -25,6 +29,21 @@ export default function Dashboard({ initialNodes, categories, stats }: Dashboard
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const { t, locale, setLocale } = useI18n();
+  const [me, setMe] = useState<Me | null>(null);
+
+  const refreshMe = useCallback(() => {
+    void fetchMe().then(setMe);
+  }, []);
+  useEffect(() => {
+    const timer = setTimeout(refreshMe, 0);
+    return () => clearTimeout(timer);
+  }, [refreshMe]);
+
+  const signOut = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    refreshMe();
+    setCurrentView("overview");
+  };
 
   // Look the category up on every render so its name follows a language switch.
   const category = categories.find((c) => c.id === categoryId) ?? null;
@@ -52,7 +71,7 @@ export default function Dashboard({ initialNodes, categories, stats }: Dashboard
   return (
     <div className="dashboard">
       <div className="scanline" />
-      <Navigation currentView={currentView === "category" ? "overview" : currentView} onViewChange={setCurrentView} />
+      <Navigation currentView={currentView === "category" ? "overview" : currentView} onViewChange={setCurrentView} me={me} />
 
       <div className="language-switch">
         <span>{t("common.language")}:</span>
@@ -60,6 +79,17 @@ export default function Dashboard({ initialNodes, categories, stats }: Dashboard
           <option value="en">EN</option>
           <option value="ru">RU</option>
         </select>
+        {me?.mode === "supabase" && me.configured && (
+          me.user ? (
+            <>
+              <span title={me.user.email}>{me.user.email} · {me.user.role}</span>
+              <button type="button" className="user-button" onClick={() => void signOut()}>{t("auth.signOut")}</button>
+            </>
+          ) : (
+            <button type="button" className="user-button" onClick={() => setCurrentView("login")}>{t("auth.signIn")}</button>
+          )
+        )}
+        {me?.mode === "token" && me.user && <span>{t("auth.tokenMode")}</span>}
       </div>
 
       {currentView === "osint" && (
@@ -97,7 +127,21 @@ export default function Dashboard({ initialNodes, categories, stats }: Dashboard
       )}
 
       {currentView === "jobs" && (
-        <JobsPanel />
+        <JobsPanel me={me} onAuthChange={refreshMe} />
+      )}
+
+      {currentView === "cases" && <CasesPanel me={me} />}
+
+      {currentView === "users" && <UsersPanel me={me} />}
+
+      {currentView === "login" && (
+        <LoginPanel
+          me={me}
+          onSignedIn={() => {
+            refreshMe();
+            setCurrentView("jobs");
+          }}
+        />
       )}
     </div>
   );
