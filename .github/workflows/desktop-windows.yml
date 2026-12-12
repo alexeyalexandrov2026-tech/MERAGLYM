@@ -35,12 +35,12 @@ jobs:
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 45
-    # "Attach installer to release" creates the GitHub release on v* tags and
-    # dispatched release runs; the default GITHUB_TOKEN is read-only for contents.
+    # Builds and tests only: it runs on every pull request, so it gets a
+    # read-only token. Publishing is the separate `release` job below.
     permissions:
-      contents: write
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Empty for PR/tag/build-only runs, which keeps checkout's default ref.
           ref: ${{ inputs.release_sha }}
@@ -59,7 +59,7 @@ jobs:
           Write-Host "Releasing $env:RELEASE_TAG from $head"
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -370,7 +370,7 @@ jobs:
           Write-Host "Uninstalled cleanly."
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: meraglym-windows-installer
           path: |
@@ -380,6 +380,22 @@ jobs:
             release/*.zip
             release/SHA256SUMS.txt
           if-no-files-found: error
+
+  release:
+    # Publishes what build-windows built and tested. Only this job can write to
+    # the repository, and only on a pushed v* tag or a dispatched release run.
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the tested installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: meraglym-windows-installer
+          path: release
 
       - name: Attach installer to release
         # On a pushed v* tag, or on a dispatched release run, which creates the

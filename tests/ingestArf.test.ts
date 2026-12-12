@@ -3,39 +3,45 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ingestArf, type ArfNode, type PrismaNodeClient } from "../src/lib/etl/ingestArf";
+import {
+  arfDownloadUrl,
+  checkArfSource,
+  ingestArf,
+  type ArfNode,
+  type NodeRow,
+  type PrismaNodeClient,
+} from "../src/lib/etl/ingestArf";
 
-type Row = { id: number; name: string; parentId: number | null; url: string | null };
+type Row = NodeRow & { parentId: number | null };
 
-/** An in-memory Node table with the findFirst semantics ingestArf relies on. */
-function fakeClient(): { client: PrismaNodeClient; rows: Row[] } {
+/** An in-memory Node table with the findMany semantics ingestArf relies on. */
+function fakeClient(): { client: PrismaNodeClient; rows: Row[]; writes: { n: number } } {
   const rows: Row[] = [];
+  const writes = { n: 0 };
   const client: PrismaNodeClient = {
     node: {
-      async findFirst({ where }) {
-        const row = rows.find(
-          (r) =>
-            r.name === where.name &&
-            r.parentId === where.parentId &&
-            (!("url" in where) || r.url === where.url),
-        );
-        return row ? { id: row.id } : null;
+      async findMany({ where }) {
+        return rows
+          .filter((r) => r.parentId === where.parentId)
+          .sort((a, b) => a.id - b.id)
+          .map((r) => ({ ...r }));
       },
       async create({ data }) {
-        const row = { id: rows.length + 1, name: data.name, parentId: data.parentId, url: data.url };
+        writes.n += 1;
+        const row = { ...data, id: rows.length + 1 };
         rows.push(row);
         return { id: row.id };
       },
       async update({ where, data }) {
+        writes.n += 1;
         const row = rows.find((r) => r.id === where.id);
         if (!row) throw new Error(`no row ${where.id}`);
-        row.name = data.name;
-        row.url = data.url;
+        Object.assign(row, data);
         return { id: row.id };
       },
     },
   };
-  return { client, rows };
+  return { client, rows, writes };
 }
 
 function writeTree(tree: ArfNode): string {
@@ -59,17 +65,20 @@ const tree: ArfNode = {
 };
 
 test("siblings that share a name but not a URL become separate nodes", async () => {
-  const { client, rows } = fakeClient();
+  const { client, rows, writes } = fakeClient();
   const first = await ingestArf(client, { source: writeTree(tree) });
-  assert.deepEqual(first, { inserted: 5, updated: 0, total: 5 });
+  assert.deepEqual(first, { inserted: 5, updated: 0, unchanged: 0, total: 5 });
   assert.deepEqual(
     rows.filter((r) => r.name === "SunCalc").map((r) => r.url).sort(),
     ["https://suncalc.net/", "https://suncalc.org/"],
   );
 
-  // Re-running changes nothing: each SunCalc still finds its own row.
+  // Re-running changes nothing: each SunCalc still finds its own row, and
+  // rows that are already up to date are not written again.
+  writes.n = 0;
   const second = await ingestArf(client, { source: writeTree(tree) });
-  assert.deepEqual(second, { inserted: 0, updated: 5, total: 5 });
+  assert.deepEqual(second, { inserted: 0, updated: 0, unchanged: 5, total: 5 });
+  assert.equal(writes.n, 0);
   assert.equal(rows.length, 5);
   assert.deepEqual(
     rows.filter((r) => r.name === "SunCalc").map((r) => r.url).sort(),
@@ -124,4 +133,53 @@ test("an exact duplicate (same name and URL) stays one node", async () => {
   };
   await ingestArf(client, { source: writeTree(dup) });
   assert.equal(rows.filter((r) => r.name === "OSM").length, 1);
+});
+
+test("a refresh may only download arf.json over https from an allowed host", () => {
+  const saved = process.env.ARF_SOURCE_HOSTS;
+  delete process.env.ARF_SOURCE_HOSTS;
+  try {
+    assert.equal(
+      checkArfSource("https://raw.githubusercontent.com/lockfale/OSINT-Framework/master/public/arf.json"),
+      null,
+    );
+    for (const bad of [
+      "http://raw.githubusercontent.com/arf.json", // not https
+      "https://169.254.169.254/latest/meta-data", // cloud metadata address
+      "https://localhost/arf.json",
+      "https://raw.githubusercontent.com.evil.example/arf.json",
+      "https://user:pw@raw.githubusercontent.com/arf.json",
+      "https://raw.githubusercontent.com:8443/arf.json",
+      "file:///etc/passwd",
+      "not a url",
+    ]) {
+      assert.notEqual(checkArfSource(bad), null, bad);
+    }
+    process.env.ARF_SOURCE_HOSTS = "mirror.example, raw.githubusercontent.com";
+    assert.equal(checkArfSource("https://MIRROR.example/arf.json"), null);
+  } finally {
+    if (saved === undefined) delete process.env.ARF_SOURCE_HOSTS;
+    else process.env.ARF_SOURCE_HOSTS = saved;
+  }
+});
+
+test("the download URL keeps the allowed host whatever the path says", () => {
+  const saved = process.env.ARF_SOURCE_HOSTS;
+  delete process.env.ARF_SOURCE_HOSTS;
+  try {
+    const plain = arfDownloadUrl("https://RAW.githubusercontent.com/lockfale/OSINT-Framework/master/public/arf.json?x=1");
+    assert.equal(plain.href, "https://raw.githubusercontent.com/lockfale/OSINT-Framework/master/public/arf.json?x=1");
+    const sneaky = arfDownloadUrl("https://raw.githubusercontent.com//evil.example/arf.json");
+    assert.equal(sneaky.hostname, "raw.githubusercontent.com");
+    assert.throws(() => arfDownloadUrl("https://evil.example/arf.json"), /source host must be one of/);
+  } finally {
+    if (saved === undefined) delete process.env.ARF_SOURCE_HOSTS;
+    else process.env.ARF_SOURCE_HOSTS = saved;
+  }
+});
+
+test("a source on another host is refused before anything is fetched or written", async () => {
+  const { client, rows } = fakeClient();
+  await assert.rejects(ingestArf(client, { source: "https://10.0.0.5/arf.json" }), /source host must be one of/);
+  assert.equal(rows.length, 0);
 });

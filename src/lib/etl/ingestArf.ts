@@ -63,6 +63,17 @@ interface NodeRecord {
   id: number;
 }
 
+type NodeFields = Omit<NodeData, "parentId">;
+
+/** A stored Node row: its id and the fields this module writes. */
+export type NodeRow = NodeRecord & NodeFields;
+
+const NODE_FIELDS = [
+  "name", "type", "url", "description", "status", "pricing", "bestFor", "input", "output",
+  "opsec", "opsecNote", "localInstall", "googleDork", "registration", "editUrl", "api",
+  "invitationOnly", "deprecated",
+] as const satisfies readonly (keyof NodeFields)[];
+
 /**
  * Minimal structural view of the parts of the Prisma client this module needs.
  * Both the Postgres and SQLite generated clients satisfy it; call sites pass
@@ -70,28 +81,82 @@ interface NodeRecord {
  */
 export interface PrismaNodeClient {
   node: {
-    findFirst(args: {
-      where: { name: string; parentId: number | null; url?: string | null };
-      select: { id: true };
-      orderBy: { id: "asc" };
-    }): Promise<NodeRecord | null>;
+    findMany(args: { where: { parentId: number | null }; orderBy: { id: "asc" } }): Promise<NodeRow[]>;
     create(args: { data: NodeData }): Promise<NodeRecord>;
     update(args: {
       where: { id: number };
-      data: Omit<NodeData, "parentId">;
+      data: NodeFields;
     }): Promise<NodeRecord>;
   };
 }
 
 export interface IngestOptions {
-  /** URL (http/https) or filesystem path. Defaults to the bundled snapshot. */
+  /** URL (https, on an allowed host) or filesystem path. Defaults to the bundled snapshot. */
   source?: string;
 }
 
 export interface IngestResult {
   inserted: number;
+  /** Existing rows whose fields changed and were written. */
   updated: number;
+  /** Existing rows already up to date: matched, not written. */
+  unchanged: number;
   total: number;
+}
+
+/** Largest arf.json accepted from the network (the bundled one is about 1 MB). */
+export const MAX_ARF_BYTES = 20 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 30_000;
+
+/**
+ * Hosts a refresh may download arf.json from: ARF_SOURCE_HOSTS (comma-separated)
+ * or, by default, only raw.githubusercontent.com, where the OSINT Framework
+ * publishes it. A fixed list keeps the server from being pointed at internal
+ * addresses (SSRF).
+ */
+export function allowedArfHosts(): string[] {
+  return (process.env.ARF_SOURCE_HOSTS ?? "raw.githubusercontent.com")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** Why `source` may not be downloaded, or null when it may. */
+export function checkArfSource(source: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(source);
+  } catch {
+    return "source must be an https:// URL";
+  }
+  if (url.protocol !== "https:") return "source must be an https:// URL";
+  if (url.username || url.password) return "source must not contain credentials";
+  if (url.port && url.port !== "443") return "source must use the default https port";
+  const hosts = allowedArfHosts();
+  if (!hosts.includes(url.hostname.toLowerCase())) {
+    return `source host must be one of: ${hosts.join(", ")}`;
+  }
+  return null;
+}
+
+/**
+ * The URL a refresh downloads for `source`, rebuilt so that its host is the
+ * matching entry of allowedArfHosts() rather than text from the request; only
+ * the path and query are taken from `source`. Throws when checkArfSource
+ * rejects it.
+ */
+export function arfDownloadUrl(source: string): URL {
+  const problem = checkArfSource(source);
+  if (problem) throw new Error(problem);
+  const requested = new URL(source);
+  const host = allowedArfHosts().find((h) => h === requested.hostname.toLowerCase());
+  if (!host) throw new Error("source host is not allowed");
+  const url = new URL(`https://${host}/`);
+  // Assigned field by field: resolving the path against the host would let a
+  // path such as "//other.host/x" pick another host.
+  url.pathname = requested.pathname;
+  url.search = requested.search;
+  return url;
 }
 
 function resolveType(node: ArfNode): string {
@@ -128,14 +193,43 @@ export function defaultArfPath(): string {
   return path.join(process.cwd(), "public", "arf.json");
 }
 
+/** Download `source` with a time limit and a size cap, following no redirects. */
+async function downloadArf(source: string): Promise<string> {
+  const url = arfDownloadUrl(source);
+  // A redirect could lead off the allowed hosts, so it is an error.
+  const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  if (!res.ok) {
+    throw new Error(`Failed to download arf.json: ${res.status} ${res.statusText}`);
+  }
+  const declared = Number(res.headers.get("content-length") ?? "0");
+  if (declared > MAX_ARF_BYTES) throw new Error(`arf.json is larger than ${MAX_ARF_BYTES} bytes`);
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_ARF_BYTES) {
+      await reader.cancel();
+      throw new Error(`arf.json is larger than ${MAX_ARF_BYTES} bytes`);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 async function loadArf(source: string): Promise<ArfNode[]> {
   let raw: string;
-  if (source.startsWith("http://") || source.startsWith("https://")) {
-    const res = await fetch(source);
-    if (!res.ok) {
-      throw new Error(`Failed to download arf.json: ${res.status} ${res.statusText}`);
-    }
-    raw = await res.text();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(source)) {
+    raw = await downloadArf(source);
   } else {
     raw = await fs.readFile(source, "utf-8");
   }
@@ -167,47 +261,45 @@ export async function ingestArf(
   const source = opts.source ?? defaultArfPath();
   const roots = await loadArf(source);
 
-  const result: IngestResult = { inserted: 0, updated: 0, total: 0 };
+  const result: IngestResult = { inserted: 0, updated: 0, unchanged: 0, total: 0 };
 
-  const walk = async (
-    node: ArfNode,
-    parentId: number | null,
-    keyByUrl: boolean,
-  ): Promise<void> => {
-    result.total += 1;
-    const data = toNodeData(node, parentId);
-
-    // A row with the same URL is this node even when its name is unique here:
-    // the folder may still hold a same-named row a removed sibling left behind,
-    // and that one must stay as it is. Oldest row first, so repeated runs agree.
-    const find = (where: { name: string; parentId: number | null; url?: string | null }) =>
-      prisma.node.findFirst({ where, select: { id: true }, orderBy: { id: "asc" } });
-    const existing =
-      (await find({ name: node.name, parentId, url: data.url })) ??
-      (keyByUrl ? null : await find({ name: node.name, parentId }));
-
-    let nodeId: number;
-    if (existing) {
-      const { parentId: _parentId, ...updateData } = data;
-      void _parentId;
-      await prisma.node.update({ where: { id: existing.id }, data: updateData });
-      nodeId = existing.id;
-      result.updated += 1;
-    } else {
-      const created = await prisma.node.create({ data });
-      nodeId = created.id;
-      result.inserted += 1;
-    }
-
-    if (node.children && node.children.length > 0) {
-      await walkLevel(node.children, nodeId);
-    }
-  };
-
+  // One query reads a folder's existing children; rows already up to date are
+  // not written, so a refresh with few changes makes few round trips.
   const walkLevel = async (siblings: ArfNode[], parentId: number | null): Promise<void> => {
+    const existing = await prisma.node.findMany({ where: { parentId }, orderBy: { id: "asc" } });
     const duplicated = duplicateNames(siblings);
     for (const node of siblings) {
-      await walk(node, parentId, duplicated.has(node.name));
+      result.total += 1;
+      const { parentId: _parentId, ...fields } = toNodeData(node, parentId);
+      void _parentId;
+
+      // A row with the same URL is this node even when its name is unique here:
+      // the folder may still hold a same-named row a removed sibling left behind,
+      // and that one must stay as it is. Oldest row first, so repeated runs agree.
+      const match =
+        existing.find((r) => r.name === node.name && r.url === fields.url) ??
+        (duplicated.has(node.name) ? undefined : existing.find((r) => r.name === node.name));
+
+      let nodeId: number;
+      if (match) {
+        nodeId = match.id;
+        if (NODE_FIELDS.some((f) => (match[f] ?? null) !== fields[f])) {
+          await prisma.node.update({ where: { id: match.id }, data: fields });
+          Object.assign(match, fields);
+          result.updated += 1;
+        } else {
+          result.unchanged += 1;
+        }
+      } else {
+        const created = await prisma.node.create({ data: { ...fields, parentId } });
+        nodeId = created.id;
+        existing.push({ id: created.id, ...fields }); // an exact duplicate sibling finds it
+        result.inserted += 1;
+      }
+
+      if (node.children && node.children.length > 0) {
+        await walkLevel(node.children, nodeId);
+      }
     }
   };
 
