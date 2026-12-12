@@ -1,0 +1,54 @@
+MERAGLYM Proprietary License
+
+Copyright (c) 2026 MERAGLYM (https://github.com/alexeyalexandrov2026-tech).
+All rights reserved.
+
+This repository, the MERAGLYM website (https://meraglym.gorgona-one.com) and
+the MERAGLYM desktop application ("the Software") contain the source code,
+user interface, visual design, category descriptions, interface texts and the
+Russian translation of the tool catalogue (src/data/osint.ru.json) created for
+MERAGLYM. These are the property of the copyright holder.
+
+1. What you may do
+   a. Read the source code on GitHub.
+   b. Use the MERAGLYM website.
+   c. Download, install and use official MERAGLYM releases on your own
+      computers, and pass the unmodified official installer or install
+      archive to other people free of charge.
+
+2. What requires prior written permission of the copyright holder
+   a. Copying the Software or any substantial part of it, including the
+      source code, the design and the Russian translation.
+   b. Modifying the Software or creating derivative works based on it.
+   c. Running your own copy of the Software as a website, service or
+      application, publicly or internally.
+   d. Selling, sublicensing, renting or otherwise distributing the Software
+      or any part of it, other than as allowed in section 1c.
+   e. Removing or changing this notice, the copyright notices or the
+      attribution in NOTICE.
+
+   Viewing this repository or forking it on GitHub does not grant any of
+   these rights.
+
+3. Third-party material
+   Parts of the Software are third-party material under their own licenses,
+   which this license does not change. In particular, the tool catalogue
+   (public/arf.json and the English catalogue data derived from it) comes
+   from OSINT Framework by Justin Nordine and is used under the MIT License.
+   See NOTICE for those licenses.
+
+4. No warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM,
+   DAMAGES OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
+
+5. Lawful use
+   The Software is a catalogue of open-source intelligence tools. You are
+   responsible for using it, and the tools it lists, only in ways permitted
+   by the laws that apply to you.
+
+For permission requests, open an issue at
+https://github.com/alexeyalexandrov2026-tech/MERAGLYM/issues.
+
+A Russian translation of this license is in LICENSE.ru.md. If the two differ,
+this English text prevails.

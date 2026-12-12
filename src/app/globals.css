@@ -367,6 +367,20 @@ h1, h2, h3, h4, h5, h6 {
   line-height: 1.6;
   max-width: 900px;
 }
+.home-footer {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-muted);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+  max-width: 900px;
+}
+.home-footer a {
+  color: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
 .home-legal strong {
   color: var(--accent-warning);
   font-family: var(--font-mono);

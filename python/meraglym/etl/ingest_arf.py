@@ -132,9 +132,16 @@ def run_etl(source: str):
                         ) RETURNING id, name, "parentId"
                     ''', inserts, returning=True)
                     
-                    for row in cur:
-                        # row is (id, name, parentId)
-                        new_ids_map[(row[1], row[2])] = row[0]
+                    # executemany(returning=True) gives one result set per
+                    # inserted row; iterating the cursor reads only the first,
+                    # which left every other new folder's children without a
+                    # parent. Walk all of them.
+                    while True:
+                        for row in cur.fetchall():
+                            # row is (id, name, parentId)
+                            new_ids_map[(row[1], row[2])] = row[0]
+                        if not cur.nextset():
+                            break
                 
                 # Prepare next level
                 next_level = []

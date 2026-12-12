@@ -96,15 +96,27 @@ export async function getCatalogOverview(prisma: PrismaClient, locale: Locale): 
 
 /** Maximum depth walked below a category (the bundled tree is 5 deep). */
 const MAX_DEPTH = 10;
+/** Most nodes returned for one category (the largest bundled one has 164). */
+export const MAX_DESCENDANTS = 500;
 
-/** Every node below `ancestorId` (folders and tools), localized. */
-export async function getDescendants(prisma: PrismaClient, ancestorId: number, locale: Locale): Promise<Node[]> {
+/**
+ * Every node below `ancestorId` (folders and tools), localized, at most
+ * MAX_DESCENDANTS. Returns null when `ancestorId` does not exist or is the
+ * catalogue's single root folder, so the whole catalogue is not handed out in
+ * one request. (When a tree has several roots, those roots are the categories;
+ * see topLevelIds.)
+ */
+export async function getDescendants(prisma: PrismaClient, ancestorId: number, locale: Locale): Promise<Node[] | null> {
+  const ancestor = await prisma.node.findUnique({ where: { id: ancestorId }, select: { parentId: true } });
+  if (!ancestor) return null;
+  if (ancestor.parentId === null && (await prisma.node.count({ where: { parentId: null } })) === 1) return null;
   const out: Node[] = [];
   let frontier = [ancestorId];
-  for (let depth = 0; depth < MAX_DEPTH && frontier.length; depth++) {
+  for (let depth = 0; depth < MAX_DEPTH && frontier.length && out.length < MAX_DESCENDANTS; depth++) {
     const level = await prisma.node.findMany({
       where: { parentId: { in: frontier } },
       orderBy: { name: "asc" },
+      take: MAX_DESCENDANTS - out.length,
     });
     out.push(...level);
     frontier = level.filter((n) => n.type === "folder").map((n) => n.id);
