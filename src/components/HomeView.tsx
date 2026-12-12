@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useState } from "react";
 import type { CategorySummary } from "@/lib/catalog";
 import { useI18n } from "@/lib/i18nContext";
@@ -109,6 +110,9 @@ export default function HomeView({ categories, stats, onOpenCategory, onSearch }
 
       <footer className="home-footer">
         <div>{t("home.copyright")}</div>
+        <div>
+          <Link href="/privacy">{t("home.privacy")}</Link>
+        </div>
         <div>
           {t("home.credit")}{" "}
           <a href="https://github.com/lockfale/OSINT-Framework" target="_blank" rel="noopener noreferrer">

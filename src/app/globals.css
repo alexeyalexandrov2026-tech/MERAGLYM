@@ -635,3 +635,17 @@ h1, h2, h3, h4, h5, h6 {
     align-items: stretch;
   }
 }
+
+/* Privacy policy page (src/app/privacy/page.tsx) */
+.privacy-page {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 32px 16px 64px;
+}
+.privacy-back {
+  display: inline-block;
+  margin-bottom: 24px;
+  color: var(--text-accent);
+  font-family: var(--font-mono);
+  text-decoration: none;
+}
