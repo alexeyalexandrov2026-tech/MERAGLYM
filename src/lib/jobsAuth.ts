@@ -5,7 +5,7 @@
  *  - a best-effort limit on failed token attempts (per isolate/process): per
  *    client, plus a global cap that holds even when a client can forge its
  *    address;
- *  - on Cloudflare, a shared rate limit on requests that carry a token
+ *  - on Cloudflare, a database-backed limit on requests that carry a token
  *    (checkAdminRateLimited), because the in-memory counters above live in
  *    one isolate and Cloudflare spreads requests over many;
  *  - a global DB-backed creation rate limit (see route.ts).
@@ -133,52 +133,89 @@ export function resetFailedAttempts(): void {
   failedReadGlobal = { count: 0, first: 0 };
 }
 
-type RateLimiter = { limit(opts: { key: string }): Promise<{ success: boolean }> };
+/** Requests carrying a token, per client address per minute, before "locked". */
+export const THROTTLE_PER_CLIENT = 30;
+/** Requests carrying a token, all clients together per minute, before "locked". */
+export const THROTTLE_GLOBAL = 300;
+const THROTTLE_WINDOW_MS = 60 * 1000;
+
+/** The Prisma delegate the throttle needs; injectable for tests. */
+export type ThrottleStore = {
+  upsert(args: {
+    where: { key: string };
+    create: { key: string; count: number; expiresAt: Date };
+    update: { count: { increment: number } };
+    select: { count: true };
+  }): Promise<{ count: number }>;
+  deleteMany(args: { where: { expiresAt: { lt: Date } } }): Promise<unknown>;
+};
+
+async function bump(store: ThrottleStore, key: string, expiresAt: Date): Promise<number> {
+  const args = {
+    where: { key },
+    create: { key, count: 1, expiresAt },
+    update: { count: { increment: 1 } },
+    select: { count: true as const },
+  };
+  try {
+    return (await store.upsert(args)).count;
+  } catch {
+    // Two first requests in the same minute can race on the insert; the
+    // second attempt finds the row and increments it.
+    return (await store.upsert(args)).count;
+  }
+}
 
 /**
- * checkAdmin, plus rate limits shared by every isolate when running on
- * Cloudflare (wrangler.jsonc). Every request that presents a token, right or
- * wrong, counts against two limits, both per Cloudflare location:
- * - ADMIN_AUTH_LIMITER: 30 a minute per client address;
- * - ADMIN_AUTH_GLOBAL_LIMITER: 300 a minute for all clients together, so an
- *   attacker who rotates addresses (a proxy pool) is stopped too.
- * Past either the token is not compared ("locked"). The admin panel polls
- * every 5 s, i.e. 12 requests a minute; during a guessing attack the global
- * limit can lock the panel out for up to a minute, which is the intended trade.
+ * Counts one token-bearing request against the per-client and the global
+ * minute counters in the database and says whether either is over its limit.
+ * Database rows are shared by every Worker isolate and location, unlike the
+ * in-memory counters, and the increment is atomic, so the limit holds for
+ * bursts and for clients that rotate addresses.
+ */
+export async function throttleExceeded(
+  store: ThrottleStore,
+  client: string,
+  now = Date.now(),
+): Promise<boolean> {
+  const minute = Math.floor(now / THROTTLE_WINDOW_MS);
+  const expiresAt = new Date((minute + 2) * THROTTLE_WINDOW_MS);
+  const [perClient, global] = await Promise.all([
+    bump(store, `c:${client}:${minute}`, expiresAt),
+    bump(store, `all:${minute}`, expiresAt),
+  ]);
+  if (global === 1) {
+    // First request of a new minute: drop the rows of earlier minutes.
+    await store.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
+  }
+  return perClient > THROTTLE_PER_CLIENT || global > THROTTLE_GLOBAL;
+}
+
+/**
+ * checkAdmin, plus a limit shared by every isolate when running on
+ * Cloudflare, where the in-memory counters live in one isolate and requests
+ * are spread over many. Every request that presents a token, right or wrong,
+ * counts in the AdminAuthThrottle table: past THROTTLE_PER_CLIENT a minute
+ * from one address, or THROTTLE_GLOBAL a minute from all addresses together
+ * (an attacker rotating addresses), the token is not compared ("locked").
+ * The admin panel polls every 5 s, i.e. 12 requests a minute; during a
+ * guessing attack the global limit can lock the panel out for up to a minute,
+ * which is the intended trade. If the database is unreachable the in-memory
+ * counters still apply.
  */
 export async function checkAdminRateLimited(
   request: Request,
   opts: { countFailures?: boolean } = {},
 ): Promise<AuthResult> {
-  if (isCloudflareWorker && presentedToken(request)) {
-    const { perClient, global } = await adminLimiters();
-    const checks: Array<[RateLimiter | undefined, string]> = [
-      [perClient, `admin-token:${clientKey(request)}`],
-      [global, "admin-token:all"],
-    ];
-    for (const [limiter, key] of checks) {
-      if (!limiter) continue;
-      try {
-        const { success } = await limiter.limit({ key });
-        if (!success) return process.env.JOBS_ADMIN_TOKEN ? "locked" : "disabled";
-      } catch {
-        // A limiter outage falls back to the in-memory counters.
-      }
+  if (isCloudflareWorker && presentedToken(request) && process.env.JOBS_ADMIN_TOKEN) {
+    try {
+      const { getPrisma } = await import("@/lib/prisma");
+      const prisma = await getPrisma();
+      if (await throttleExceeded(prisma.adminAuthThrottle, clientKey(request))) return "locked";
+    } catch {
+      // Table missing or database down: fall back to the in-memory counters.
     }
   }
   return checkAdmin(request, opts);
-}
-
-async function adminLimiters(): Promise<{ perClient?: RateLimiter; global?: RateLimiter }> {
-  try {
-    const { getCloudflareContext } = await import("@opennextjs/cloudflare");
-    const env = getCloudflareContext().env as unknown as {
-      ADMIN_AUTH_LIMITER?: RateLimiter;
-      ADMIN_AUTH_GLOBAL_LIMITER?: RateLimiter;
-    };
-    return { perClient: env.ADMIN_AUTH_LIMITER, global: env.ADMIN_AUTH_GLOBAL_LIMITER };
-  } catch {
-    return {};
-  }
 }
 

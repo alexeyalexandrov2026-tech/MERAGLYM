@@ -1,6 +1,14 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { checkAdmin, clientKey, resetFailedAttempts } from "../src/lib/jobsAuth";
+import {
+  checkAdmin,
+  clientKey,
+  resetFailedAttempts,
+  throttleExceeded,
+  THROTTLE_GLOBAL,
+  THROTTLE_PER_CLIENT,
+  type ThrottleStore,
+} from "../src/lib/jobsAuth";
 
 const TOKEN = "correct-horse-battery-staple";
 
@@ -73,4 +81,52 @@ test("a short or missing JOBS_ADMIN_TOKEN disables job creation", () => {
   assert.equal(checkAdmin(request({ "x-admin-token": "short" })), "disabled");
   delete process.env.JOBS_ADMIN_TOKEN;
   assert.equal(checkAdmin(request({})), "disabled");
+});
+
+/** In-memory stand-in for prisma.adminAuthThrottle. */
+function memoryStore(): ThrottleStore & { rows: Map<string, { count: number; expiresAt: Date }> } {
+  const rows = new Map<string, { count: number; expiresAt: Date }>();
+  return {
+    rows,
+    async upsert({ where, create }) {
+      const row = rows.get(where.key);
+      if (row) row.count += 1;
+      else rows.set(where.key, { count: create.count, expiresAt: create.expiresAt });
+      return { count: rows.get(where.key)!.count };
+    },
+    async deleteMany({ where }) {
+      for (const [key, row] of rows) if (row.expiresAt < where.expiresAt.lt) rows.delete(key);
+    },
+  };
+}
+
+test("throttle locks one client after THROTTLE_PER_CLIENT requests in a minute", async () => {
+  const store = memoryStore();
+  const now = Date.UTC(2026, 11, 12, 7, 0, 5);
+  for (let i = 0; i < THROTTLE_PER_CLIENT; i++) {
+    assert.equal(await throttleExceeded(store, "1.1.1.1", now), false);
+  }
+  assert.equal(await throttleExceeded(store, "1.1.1.1", now), true);
+  assert.equal(await throttleExceeded(store, "2.2.2.2", now), false, "another client is not locked");
+  assert.equal(await throttleExceeded(store, "1.1.1.1", now + 60_000), false, "a new minute starts over");
+});
+
+test("throttle locks everyone after THROTTLE_GLOBAL requests from rotating addresses", async () => {
+  const store = memoryStore();
+  const now = Date.UTC(2026, 11, 12, 7, 0, 5);
+  for (let i = 0; i < THROTTLE_GLOBAL; i++) {
+    assert.equal(await throttleExceeded(store, `10.0.${i >> 8}.${i & 255}`, now), false);
+  }
+  assert.equal(await throttleExceeded(store, "10.9.9.9", now), true);
+});
+
+test("throttle drops rows of earlier minutes when a new minute starts", async () => {
+  const store = memoryStore();
+  const now = Date.UTC(2026, 11, 12, 7, 0, 5);
+  await throttleExceeded(store, "1.1.1.1", now);
+  await throttleExceeded(store, "1.1.1.1", now + 5 * 60_000);
+  assert.deepEqual([...store.rows.keys()].sort(), [
+    `all:${Math.floor((now + 5 * 60_000) / 60_000)}`,
+    `c:1.1.1.1:${Math.floor((now + 5 * 60_000) / 60_000)}`,
+  ]);
 });
