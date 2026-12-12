@@ -153,6 +153,14 @@ export const dictionaries = {
       hide: "HIDE",
       redacted: "[details hidden — enter the admin token to see targets and results]"
     },
+    install: {
+      title: "Install MERAGLYM as an app",
+      textPrompt: "Add MERAGLYM to your home screen: it opens full screen like a normal app, no app store needed.",
+      textIos: "On iPhone or iPad: open this site in Safari, tap Share (the square with an arrow), then “Add to Home Screen”.",
+      textOther: "Open your browser menu (⋮) and choose “Install app” or “Add to Home screen”.",
+      button: "INSTALL",
+      close: "Close"
+    },
     common: {
       language: "Language"
     }
@@ -303,6 +311,14 @@ export const dictionaries = {
       show: "ПОКАЗАТЬ РЕЗУЛЬТАТЫ",
       hide: "СКРЫТЬ",
       redacted: "[детали скрыты — введите токен администратора, чтобы видеть цели и результаты]"
+    },
+    install: {
+      title: "Установите MERAGLYM как приложение",
+      textPrompt: "Добавьте MERAGLYM на главный экран: он откроется на весь экран, как обычное приложение, без магазина приложений.",
+      textIos: "На iPhone или iPad: откройте сайт в Safari, нажмите «Поделиться» (квадрат со стрелкой), затем «На экран „Домой“».",
+      textOther: "Откройте меню браузера (⋮) и выберите «Установить приложение» или «Добавить на главный экран».",
+      button: "УСТАНОВИТЬ",
+      close: "Закрыть"
     },
     common: {
       language: "Язык"

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import type { CategorySummary } from "@/lib/catalog";
 import { useI18n } from "@/lib/i18nContext";
 import { formatNumber, toolCount } from "@/lib/i18n";
+import InstallApp from "@/components/InstallApp";
 import { categoryBlurb, categoryIcon, sortByCuratedOrder } from "@/lib/categoryInfo";
 
 interface HomeViewProps {
@@ -65,6 +66,8 @@ export default function HomeView({ categories, stats, onOpenCategory, onSearch }
           </button>
         ))}
       </div>
+
+      <InstallApp />
 
       <h2 className="home-section-title">{t("home.haveTitle")}</h2>
       <p className="home-hint">{t("home.haveHint")}</p>

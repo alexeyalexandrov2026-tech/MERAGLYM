@@ -581,3 +581,57 @@ h1, h2, h3, h4, h5, h6 {
     padding: 16px !important;
   }
 }
+
+/* "Install the app" card on the home screen (src/components/InstallApp.tsx) */
+.install-app {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 48px 16px 20px;
+  margin: -16px 0 40px;
+  max-width: 900px;
+}
+.install-app-title {
+  color: var(--text-accent);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.install-app-text {
+  color: var(--text-secondary);
+  line-height: 1.6;
+  margin: 0;
+}
+.install-app-button {
+  flex-shrink: 0;
+  background: rgba(0, 136, 255, 0.1);
+  border: 1px solid var(--accent-electric);
+  color: var(--accent-electric);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 8px 16px;
+  cursor: pointer;
+}
+.install-app-button:hover {
+  background: rgba(0, 136, 255, 0.2);
+}
+.install-app-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+@media (max-width: 600px) {
+  .install-app {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
