@@ -51,6 +51,17 @@
       "localConnectionString": "postgresql://postgres:postgres@localhost:5432/postgres"
     }
   ],
+  // Shared limit on admin-token requests (src/lib/jobsAuth.ts,
+  // checkAdminRateLimited): 30 per minute per client IP and Cloudflare
+  // location, counted across every isolate. namespace_id only has to be
+  // unique within this Cloudflare account.
+  "ratelimits": [
+    {
+      "name": "ADMIN_AUTH_LIMITER",
+      "namespace_id": "740213",
+      "simple": { "limit": 30, "period": 60 }
+    }
+  ],
   "observability": {
     "enabled": true
   },

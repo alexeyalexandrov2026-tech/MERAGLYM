@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
 import { ingestArf, type PrismaNodeClient } from "@/lib/etl/ingestArf";
-import { checkAdmin } from "@/lib/jobsAuth";
+import { checkAdminRateLimited } from "@/lib/jobsAuth";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * Local file paths are not accepted from the network.
  */
 export async function POST(request: Request) {
-  const auth = checkAdmin(request);
+  const auth = await checkAdminRateLimited(request);
   if (auth === "disabled") {
     return NextResponse.json({ error: "Refresh is disabled (JOBS_ADMIN_TOKEN not configured)" }, { status: 503 });
   }

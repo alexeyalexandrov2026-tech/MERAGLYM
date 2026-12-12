@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { getPrisma } from "@/lib/prisma";
 import { buildJobPayload } from "@/lib/jobAdapters";
-import { checkAdmin } from "@/lib/jobsAuth";
+import { checkAdminRateLimited } from "@/lib/jobsAuth";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,7 @@ const MAX_QUEUED = Number(process.env.JOBS_MAX_QUEUED ?? 50);
  */
 export async function GET(request: Request) {
   try {
-    const auth = checkAdmin(request, { countFailures: false });
+    const auth = await checkAdminRateLimited(request, { countFailures: false });
     const authorized = auth === "ok";
     const prisma = await getPrisma();
     const jobs = await prisma.job.findMany({
@@ -59,7 +59,7 @@ export async function GET(request: Request) {
  * Header: x-admin-token: <JOBS_ADMIN_TOKEN>
  */
 export async function POST(request: Request) {
-  const auth = checkAdmin(request);
+  const auth = await checkAdminRateLimited(request);
   if (auth === "disabled") {
     return NextResponse.json({ error: "Job creation is disabled (JOBS_ADMIN_TOKEN not configured)" }, { status: 503 });
   }
