@@ -29,3 +29,9 @@ target-version = "py313"
 # purpose, to turn any failure into a classified error (see osint/_util.py); the
 # worker loop must likewise survive any single failure.
 ignore = ["BLE001"]
+
+[tool.pytest.ini_options]
+# Tests import the `meraglym` package from this directory; the hand-run
+# scripts in scripts/manual are not tests.
+pythonpath = ["."]
+testpaths = ["tests"]

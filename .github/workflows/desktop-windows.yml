@@ -80,6 +80,7 @@ jobs:
             "$root\MERAGLYM.exe",
             "$root\resources\app.db",
             "$root\resources\app\dist-electron\main.js",
+            "$root\resources\app\dist-electron\hostGuard.js",
             "$root\resources\app\.next\standalone\server.js",
             "$root\resources\app\.next\standalone\public\arf.json",
             "$root\resources\LICENSE.txt",
@@ -112,9 +113,11 @@ jobs:
           $env:MERAGLYM_SQLITE_PATH = $db
           $env:PORT = "3999"
           $env:HOSTNAME = "127.0.0.1"
+          # Start it the way the app does: through the Host-header guard.
+          $env:MERAGLYM_SERVER_JS = "$standalone\server.js"
           $out = Join-Path $env:RUNNER_TEMP "server.out"
           $err = Join-Path $env:RUNNER_TEMP "server.err"
-          $proc = Start-Process -FilePath "$root\MERAGLYM.exe" -ArgumentList "`"$standalone\server.js`"" `
+          $proc = Start-Process -FilePath "$root\MERAGLYM.exe" -ArgumentList "`"$root\resources\app\dist-electron\hostGuard.js`"" `
             -WorkingDirectory $standalone -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
 
           try {
@@ -133,7 +136,13 @@ jobs:
             $hits = Invoke-RestMethod "http://127.0.0.1:3999/api/search?q=email"
             if (@($hits).Count -lt 1) { throw "Search returned no results" }
 
-            Write-Host "Home 200, $(@($roots).Count) root node(s), $(@($hits).Count) search results for 'email'."
+            # DNS rebinding: a request naming another host must be refused.
+            $foreign = curl.exe -s -o NUL -w "%{http_code}" -H "Host: rebind.example:3999" "http://127.0.0.1:3999/"
+            if ($foreign -ne "421") { throw "Foreign Host header returned $foreign, expected 421" }
+            $local = curl.exe -s -o NUL -w "%{http_code}" -H "Host: localhost:3999" "http://127.0.0.1:3999/"
+            if ($local -ne "200") { throw "Host localhost returned $local, expected 200" }
+
+            Write-Host "Home 200, $(@($roots).Count) root node(s), $(@($hits).Count) search results for 'email'; foreign Host 421."
           } finally {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             Write-Host "--- server stdout ---"; Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 20

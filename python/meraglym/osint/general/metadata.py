@@ -5,7 +5,12 @@ import tempfile
 from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
-from meraglym.osint._util import assert_public_url, dependency_error, service_error
+from meraglym.osint._util import (
+    assert_public_url,
+    dependency_error,
+    pin_request,
+    service_error,
+)
 
 MAX_BYTES = 25 * 1024 * 1024
 SKIP_TAGS = ("JPEGThumbnail", "TIFFThumbnail", "Filename", "EXIF MakerNote")
@@ -44,12 +49,16 @@ class MetadataAdapter(BaseAdapter):
                         url = value
                         for _ in range(6):
                             # SSRF guard: never fetch loopback/private/link-local (e.g. Azure IMDS,
-                            # Sport AI on localhost); re-checked on every redirect hop.
-                            assert_public_url(url)
-                            head = await client.send(client.build_request("GET", url), stream=True)
+                            # Sport AI on localhost); re-checked on every redirect hop. The request
+                            # goes to the checked address, so a second DNS answer cannot redirect it.
+                            ip = assert_public_url(url)
+                            target, extra_headers, extensions = pin_request(url, ip)
+                            request = client.build_request("GET", target, headers=extra_headers,
+                                                           extensions=extensions)
+                            head = await client.send(request, stream=True)
                             if head.is_redirect and head.headers.get("location"):
                                 await head.aclose()
-                                url = str(head.url.join(head.headers["location"]))
+                                url = str(httpx.URL(url).join(head.headers["location"]))
                                 continue
                             break
                         else:

@@ -36,8 +36,9 @@ uv run pytest
 # Also run the PostgreSQL-backed worker tests (uses throwaway schemas in that database)
 TEST_DATABASE_URL="postgresql://user:pass@localhost:5432/scratch_db" uv run pytest
 
-# Run the adapter end-to-end smoke test
-uv run python e2e_test.py
+# Run the adapter end-to-end smoke test (manual; needs the tools and keys)
+uv run python scripts/manual/e2e_smoke.py
+# Single-adapter checks: scripts/manual/check_*.py
 ```
 
 ### Worker settings

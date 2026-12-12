@@ -26,6 +26,12 @@ function standaloneServerPath(): string {
   return path.join(appRoot(), ".next", "standalone", "server.js");
 }
 
+// Forked in place of server.js: checks the Host header, then loads server.js
+// (see electron/hostGuard.ts). Built next to main.js by `npm run build:electron`.
+function hostGuardPath(): string {
+  return path.join(__dirname, "hostGuard.js");
+}
+
 function seedDbPath(): string {
   // Packaged: shipped via electron-builder extraResources → resourcesPath/app.db
   // Dev: the file produced by `npm run build:seeddb`.
@@ -98,7 +104,7 @@ async function startServer(): Promise<number> {
   const serverJs = standaloneServerPath();
   const dbPath = ensureUserDatabase();
 
-  serverProcess = utilityProcess.fork(serverJs, [], {
+  serverProcess = utilityProcess.fork(hostGuardPath(), [], {
     cwd: path.dirname(serverJs),
     stdio: "pipe",
     env: {
@@ -108,6 +114,7 @@ async function startServer(): Promise<number> {
       HOSTNAME: "127.0.0.1",
       MERAGLYM_DB_MODE: "local",
       MERAGLYM_SQLITE_PATH: dbPath,
+      MERAGLYM_SERVER_JS: serverJs,
     },
   });
 
