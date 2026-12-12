@@ -5,6 +5,9 @@
  *  - a best-effort limit on failed token attempts (per isolate/process): per
  *    client, plus a global cap that holds even when a client can forge its
  *    address;
+ *  - on Cloudflare, a shared rate limit on requests that carry a token
+ *    (checkAdminRateLimited), because the in-memory counters above live in
+ *    one isolate and Cloudflare spreads requests over many;
  *  - a global DB-backed creation rate limit (see route.ts).
  * If JOBS_ADMIN_TOKEN is not configured, job creation is disabled.
  */
@@ -129,3 +132,40 @@ export function resetFailedAttempts(): void {
   failedGlobal = { count: 0, first: 0 };
   failedReadGlobal = { count: 0, first: 0 };
 }
+
+type RateLimiter = { limit(opts: { key: string }): Promise<{ success: boolean }> };
+
+/**
+ * checkAdmin, plus a rate limit shared by every isolate when running on
+ * Cloudflare: the ADMIN_AUTH_LIMITER binding (wrangler.jsonc, 30 per minute
+ * per client and Cloudflare location) counts every request that presents a
+ * token, right or wrong. Past it the token is not compared ("locked"). The
+ * admin panel polls every 5 s, i.e. 12 requests a minute.
+ */
+export async function checkAdminRateLimited(
+  request: Request,
+  opts: { countFailures?: boolean } = {},
+): Promise<AuthResult> {
+  if (isCloudflareWorker && presentedToken(request)) {
+    const limiter = await adminLimiter();
+    if (limiter) {
+      try {
+        const { success } = await limiter.limit({ key: `admin-token:${clientKey(request)}` });
+        if (!success) return process.env.JOBS_ADMIN_TOKEN ? "locked" : "disabled";
+      } catch {
+        // A limiter outage falls back to the in-memory counters.
+      }
+    }
+  }
+  return checkAdmin(request, opts);
+}
+
+async function adminLimiter(): Promise<RateLimiter | undefined> {
+  try {
+    const { getCloudflareContext } = await import("@opennextjs/cloudflare");
+    return (getCloudflareContext().env as unknown as { ADMIN_AUTH_LIMITER?: RateLimiter }).ADMIN_AUTH_LIMITER;
+  } catch {
+    return undefined;
+  }
+}
+
