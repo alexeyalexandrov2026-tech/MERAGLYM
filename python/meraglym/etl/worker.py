@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import sys
 import threading
 import time
 import traceback
@@ -49,7 +50,7 @@ def _is_permanent(exc: BaseException) -> bool:
 
 
 # Adapter.region -> Prisma Region enum used by the "Source" table.
-_SOURCE_REGIONS = {"RU": "CIS", "GLOBAL": "GLOBAL"}
+_SOURCE_REGIONS = {"RU": "CIS", "KZ": "CIS", "GLOBAL": "GLOBAL"}
 
 
 class _Heartbeat:
@@ -469,5 +470,28 @@ def poll_jobs():
         time.sleep(POLL_INTERVAL)
 
 
+def run_until_idle(purge: bool = False) -> int:
+    """One pass for a scheduled run (Cloudflare Containers, cron): reap lost jobs,
+    optionally purge expired data, run every job that is runnable now, then return
+    how many ran. RETRY jobs whose backoff has not elapsed wait for the next pass.
+    Database errors propagate, so the process exits non-zero and the run is logged."""
+    conn = connect()
+    try:
+        reap_stale_jobs(conn)
+        if purge:
+            purge_expired(conn)
+        ran = 0
+        while claim_and_process(conn, heartbeat_connect=connect):
+            ran += 1
+        return ran
+    finally:
+        with contextlib.suppress(Exception):
+            conn.close()
+
+
 if __name__ == "__main__":
-    poll_jobs()
+    if "--once" in sys.argv[1:]:
+        count = run_until_idle(purge=os.environ.get("WORKER_PURGE") == "1")
+        print(f"Worker pass finished: {count} job(s) run.", flush=True)
+    else:
+        poll_jobs()

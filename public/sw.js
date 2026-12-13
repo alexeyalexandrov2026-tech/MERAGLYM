@@ -4,13 +4,23 @@
 //  - page loads go to the network, and fall back to /offline.html without one;
 //  - /api/* and every non-GET request always go to the network and are never
 //    stored, so job data and admin tokens never land in the cache.
-const VERSION = "v1";
+const VERSION = "v2";
 const CACHE = `meraglym-${VERSION}`;
 const OFFLINE_URL = "/offline.html";
-const PRECACHE = [OFFLINE_URL, "/icons/icon-192.png", "/icons/icon-512.png"];
+const PRECACHE = ["/icons/icon-192.png", "/icons/icon-512.png"];
+
+// Cloudflare answers /offline.html with a redirect to /offline. A response that went
+// through a redirect cannot answer a page navigation, so the offline page is stored
+// as a fresh copy of the final response under OFFLINE_URL.
+async function precache(cache) {
+  await cache.addAll(PRECACHE);
+  const response = await fetch(OFFLINE_URL);
+  if (!response.ok) throw new Error(`offline page: HTTP ${response.status}`);
+  await cache.put(OFFLINE_URL, new Response(await response.blob(), { headers: response.headers }));
+}
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(precache).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {

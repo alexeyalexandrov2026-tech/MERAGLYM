@@ -21,13 +21,14 @@ const NO_STORE = { "cache-control": "no-store" };
 export async function GET(request: Request) {
   try {
     const { actor } = await identify(request, { readOnly: true });
-    const prisma = await getPrisma();
-    const grouped = await prisma.job.groupBy({ by: ["status"], _count: { _all: true } });
-    const counts = Object.fromEntries(grouped.map((row) => [row.status, row._count._all]));
-
+    // Visitors below ANALYST see neither jobs nor how many there are.
     if (!actor || !roleAtLeast(actor.role, "ANALYST")) {
-      return NextResponse.json({ counts, jobs: null }, { headers: NO_STORE });
+      return NextResponse.json({ counts: {}, jobs: null }, { headers: NO_STORE });
     }
+    const prisma = await getPrisma();
+    // Counted over the same jobs the actor may list: their own, or all for admins.
+    const grouped = await prisma.job.groupBy({ by: ["status"], where: jobScope(actor), _count: { _all: true } });
+    const counts = Object.fromEntries(grouped.map((row) => [row.status, row._count._all]));
     const jobs = await prisma.job.findMany({
       where: jobScope(actor),
       orderBy: { updatedAt: "desc" },
