@@ -372,7 +372,14 @@ table. Personal data is deleted after `DATA_RETENTION_DAYS` (see
   email link) in the Jobs panel. Set `SUPABASE_URL` and
   `SUPABASE_PUBLISHABLE_KEY` (the public anon/publishable key) on the server,
   and `AUTH_BOOTSTRAP_ADMIN_EMAIL` for the first administrator. Turn on email
-  confirmation in the Supabase project. A new account is a VIEWER (catalog
+  confirmation in the Supabase project, and add the site's URL (e.g.
+  `https://meraglym.gorgona-one.com`) under Authentication → URL Configuration
+  → Redirect URLs, or email sign-in links will not return to the site. Use
+  asymmetric JWT signing keys (the default for new projects): the server then
+  verifies sessions locally; with the legacy shared secret every API request
+  asks Supabase Auth. The page's Content-Security-Policy allows
+  `https://*.supabase.co`; a self-hosted or custom-domain project must have
+  `SUPABASE_URL` set at build time so its origin is allowed too. A new account is a VIEWER (catalog
   only); an ADMIN makes it an ANALYST (own cases and jobs) or ADMIN in the
   Users list. The admin token is not accepted in this mode.
 

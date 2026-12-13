@@ -11,8 +11,10 @@ Error convention (the worker and the UI rely on these prefixes):
 * ``GEO_BLOCKED: ...`` -- a Russian registry refused/timed out and no
   ``RU_PROXY_URL`` is configured; retrying from this host will not help.
 
-Errors with these prefixes (and ``ValueError`` for bad input) are permanent:
-the worker marks the job FAILED immediately instead of retrying.
+Errors whose message starts with one of these prefixes are permanent: the
+worker marks the job FAILED immediately instead of retrying. Any other error,
+including a bare ``ValueError``, is retried; deliberate bad-input errors must
+therefore carry the ``INVALID_INPUT:`` prefix.
 """
 from __future__ import annotations
 
