@@ -20,7 +20,7 @@ from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
 from meraglym.osint._util import credential_error, service_error
-from meraglym.osint.cis._kz import kz_http_client, require_bin_iin
+from meraglym.osint.cis._kz import kz_entity_type, kz_http_client, require_bin_iin
 
 DEFAULT_HOST = "https://kgd.gov.kz"  # moved from portal.kgd.gov.kz in Nov 2026
 EXPORT_PATH = "/services/isnaportal/open-api/taxpayer-data/export/excel"
@@ -193,8 +193,12 @@ async def _liquidation(client: Any, host: str, token: str, code: str) -> dict[st
         data = r.json()
     except ValueError:
         raise service_error("КГД liquidation search did not return JSON.")
-    content = ((data or {}).get("taxpayers") or {}).get("content") if isinstance(data, dict) else None
-    for row in content if isinstance(content, list) else []:
+    taxpayers = data.get("taxpayers") if isinstance(data, dict) else None
+    content = taxpayers.get("content") if isinstance(taxpayers, dict) else None
+    if not isinstance(content, list):
+        # An error envelope must not read as "not in liquidation".
+        raise service_error("КГД liquidation search returned an unexpected response shape.")
+    for row in content:
         if isinstance(row, dict) and str(row.get("iinBin") or "") == code:
             return {"name": row.get("ru"), "begin_date": row.get("beginDate"), "taxpayer_type": row.get("type")}
     return None
@@ -246,7 +250,7 @@ class KzKgdRiskAdapter(BaseAdapter):
         name = next((e.get("Наименование налогоплательщика") or e.get("ФИО налогоплательщика")
                      for e in entries), None)
         return [{
-            "entity_type": "Company",
+            "entity_type": kz_entity_type(code),
             "entity_value": code,
             "metadata": {
                 "source": "kgd.gov.kz (списки неблагонадежных налогоплательщиков)",

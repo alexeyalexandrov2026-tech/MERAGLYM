@@ -22,6 +22,15 @@ def require_bin_iin(payload: dict) -> str:
     return v
 
 
+def kz_entity_type(code: str) -> str:
+    """Company for a БИН, Person for an ИИН.
+
+    A БИН has the legal-entity type (4, 5 or 6) in its fifth digit; an ИИН has
+    the tens digit of the birth day (0-3) there.
+    """
+    return "Company" if code[4] in "456" else "Person"
+
+
 def kz_http_client(timeout: float = 30.0, **kwargs):
     """httpx client for Kazakhstan state services, routed via ``KZ_PROXY_URL`` when set."""
     import httpx

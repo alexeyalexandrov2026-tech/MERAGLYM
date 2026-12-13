@@ -277,3 +277,22 @@ async def test_kgd_rejected_token_is_credential_error(kgd, monkeypatch):
     _install(monkeypatch, kz_kgd, lambda method, url, params: _FakeResponse(status_code=403))
     with pytest.raises(RuntimeError, match="REQUIRES_USER_CREDENTIAL"):
         await KzKgdRiskAdapter().execute({"value": LISTED})
+
+
+def test_entity_type_follows_bin_or_iin():
+    from meraglym.osint.cis._kz import kz_entity_type
+    assert kz_entity_type(LISTED) == "Company" and kz_entity_type("900101300017") == "Person"
+
+
+@pytest.mark.asyncio
+async def test_kgd_individual_is_person(kgd):
+    (obs,) = await KzKgdRiskAdapter().execute({"value": "900101300017"})
+    assert obs["entity_type"] == "Person"
+
+
+@pytest.mark.asyncio
+async def test_kgd_unexpected_liquidation_response_is_service_error(kgd, monkeypatch):
+    monkeypatch.setenv("KGD_PORTAL_TOKEN", "test-token")
+    _install(monkeypatch, kz_kgd, lambda method, url, params: _FakeResponse(json_data={"error": "upstream"}))
+    with pytest.raises(RuntimeError, match="REQUIRES_EXTERNAL_SERVICE"):
+        await KzKgdRiskAdapter().execute({"value": LISTED})

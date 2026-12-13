@@ -4,7 +4,7 @@ from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
 from meraglym.osint._util import service_error
-from meraglym.osint.cis._kz import kz_http_client, require_bin_iin
+from meraglym.osint.cis._kz import kz_entity_type, kz_http_client, require_bin_iin
 
 SEARCH_URL = "https://goszakup.gov.kz/ru/registry/rnu"
 MAX_RECORDS = 50
@@ -76,7 +76,7 @@ class KzGoszakupRnuAdapter(BaseAdapter):
             raise service_error("goszakup.gov.kz reported РНУ matches but its records page listed none.")
         own = [rec for rec in records if rec["supplier_bin_iin"] == code]
         return [{
-            "entity_type": "Company",
+            "entity_type": kz_entity_type(code),
             "entity_value": code,
             "metadata": {
                 "source": "goszakup.gov.kz/ru/registry/rnu",
