@@ -43,6 +43,12 @@ CREATE TABLE "Node" (
     api BOOLEAN,
     "invitationOnly" BOOLEAN,
     deprecated BOOLEAN,
+    instruction TEXT,
+    command TEXT,
+    platform TEXT,
+    stars INTEGER,
+    "lastActivity" TEXT,
+    archived BOOLEAN,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX "Node_parentId_idx" ON "Node"("parentId");

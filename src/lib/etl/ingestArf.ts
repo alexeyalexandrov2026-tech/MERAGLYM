@@ -33,6 +33,12 @@ export interface ArfNode {
   api?: boolean;
   invitationOnly?: boolean;
   deprecated?: boolean;
+  instruction?: string;
+  command?: string;
+  platform?: string;
+  stars?: number;
+  lastActivity?: string;
+  archived?: boolean;
   children?: ArfNode[];
 }
 
@@ -57,6 +63,12 @@ interface NodeData {
   api: boolean | null;
   invitationOnly: boolean | null;
   deprecated: boolean | null;
+  instruction: string | null;
+  command: string | null;
+  platform: string | null;
+  stars: number | null;
+  lastActivity: string | null;
+  archived: boolean | null;
 }
 
 interface NodeRecord {
@@ -71,7 +83,8 @@ export type NodeRow = NodeRecord & NodeFields;
 const NODE_FIELDS = [
   "name", "type", "url", "description", "status", "pricing", "bestFor", "input", "output",
   "opsec", "opsecNote", "localInstall", "googleDork", "registration", "editUrl", "api",
-  "invitationOnly", "deprecated",
+  "invitationOnly", "deprecated", "instruction", "command", "platform", "stars", "lastActivity",
+  "archived",
 ] as const satisfies readonly (keyof NodeFields)[];
 
 /**
@@ -185,6 +198,12 @@ function toNodeData(node: ArfNode, parentId: number | null): NodeData {
     api: node.api ?? null,
     invitationOnly: node.invitationOnly ?? null,
     deprecated: node.deprecated ?? null,
+    instruction: node.instruction ?? null,
+    command: node.command ?? null,
+    platform: node.platform ?? null,
+    stars: node.stars ?? null,
+    lastActivity: node.lastActivity ?? null,
+    archived: node.archived ?? null,
   };
 }
 

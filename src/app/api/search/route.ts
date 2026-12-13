@@ -14,14 +14,31 @@ const RU_INDEX_TTL_MS = 5 * 60 * 1000;
 
 type Candidate = { id: number; name: string; type: string; description: string | null };
 
-const candidateSelect = { id: true, name: true, type: true, description: true } as const;
+const candidateSelect = { id: true, name: true, type: true, description: true, command: true } as const;
+
+/**
+ * Ranking reads only name and description, so a tool's install command is
+ * appended to its description: "winget", "pip" or a package id find it too.
+ */
+function withCommand(n: Candidate & { command: string | null }): Candidate {
+  return {
+    id: n.id,
+    name: n.name,
+    type: n.type,
+    description: n.command ? [n.description, n.command].filter(Boolean).join(" ") : n.description,
+  };
+}
 
 /** `contains` filters for one term on name and description, case-insensitive. */
 function termFilters(term: string): Prisma.NodeWhereInput[] {
   // PostgreSQL needs `mode: "insensitive"`; SQLite's LIKE is already
   // case-insensitive and its Prisma client does not accept `mode`.
   const insensitive: { mode?: Prisma.QueryMode } = getDbMode() === "remote" ? { mode: "insensitive" } : {};
-  return [{ name: { contains: term, ...insensitive } }, { description: { contains: term, ...insensitive } }];
+  return [
+    { name: { contains: term, ...insensitive } },
+    { description: { contains: term, ...insensitive } },
+    { command: { contains: term, ...insensitive } },
+  ];
 }
 
 /**
@@ -35,14 +52,14 @@ async function findCandidates(prisma: PrismaClient, terms: string[]): Promise<Ca
     select: candidateSelect,
     take: MAX_CANDIDATES,
   });
-  if (all.length >= MAX_RESULTS || terms.length === 1) return all;
+  if (all.length >= MAX_RESULTS || terms.length === 1) return all.map(withCommand);
   const any = await prisma.node.findMany({
     where: { OR: terms.flatMap(termFilters) },
     select: candidateSelect,
     take: MAX_CANDIDATES,
   });
   const seen = new Set(all.map((n) => n.id));
-  return [...all, ...any.filter((n) => !seen.has(n.id))];
+  return [...all, ...any.filter((n) => !seen.has(n.id))].map(withCommand);
 }
 
 /** Load full rows for ranked ids, keeping their order. */
@@ -67,7 +84,7 @@ async function getRuIndex(prisma: PrismaClient): Promise<Candidate[]> {
       type: n.type,
       name: ru.name ?? n.name,
       // English kept as a weaker match for mixed queries such as "email адрес".
-      description: [translateText(n.description, "ru"), n.type === "folder" ? n.name : null, n.description]
+      description: [translateText(n.description, "ru"), n.type === "folder" ? n.name : null, n.description, n.command]
         .filter(Boolean)
         .join(" "),
     };

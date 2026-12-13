@@ -3,6 +3,7 @@ import type { Node } from "@prisma/client";
 import { useI18n } from "@/lib/i18nContext";
 import { isWebUrl } from "@/lib/url";
 import ToolBadges from "./ToolBadges";
+import ToolInstall from "./ToolInstall";
 
 interface NodeViewProps {
   node: Node | null;
@@ -91,8 +92,15 @@ export default function NodeView({ node, onShowCategory }: NodeViewProps) {
           <Field label={t("nodeView.output")} value={node.output} />
           <Field label={t("nodeView.opsec")} value={explain(t, node.opsec)} isWarning={node.opsec?.toLowerCase() === "active"} />
           <Field label={t("nodeView.opsecNote")} value={node.opsecNote} />
+          <Field label={t("nodeView.platform")} value={node.platform} />
         </div>
       </div>
+
+      {node.type !== "folder" && (
+        <div style={{ marginTop: "20px" }}>
+          <ToolInstall node={node} />
+        </div>
+      )}
     </div>
   );
 }
