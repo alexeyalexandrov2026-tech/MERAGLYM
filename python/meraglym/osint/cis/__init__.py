@@ -1,4 +1,5 @@
 from .cbr import CbrWarningListAdapter
+from .cbr_registries import CbrLicenseRegistriesAdapter
 from .efrsb import EfrsbAdapter
 from .egrul import EgrulAdapter
 from .fns import FnsAdapter
@@ -12,6 +13,7 @@ from .sudrf import SudrfAdapter
 from .zakupki import ZakupkiAdapter
 
 __all__ = [
+    "CbrLicenseRegistriesAdapter",
     "CbrWarningListAdapter",
     "EfrsbAdapter",
     "EgrulAdapter",
