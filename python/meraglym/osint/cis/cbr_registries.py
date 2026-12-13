@@ -4,6 +4,7 @@ import re
 import tempfile
 import time
 import zipfile
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
@@ -47,7 +48,16 @@ _cache: dict[str, dict[str, Any]] = {}
 
 
 def _normalize_inn(text: str) -> str:
-    """An INN stored as a number loses its leading zero (regions 01-09) and may gain ".0"."""
+    """An INN stored as a number loses its leading zero (regions 01-09) and may gain ".0"
+    or come in scientific notation ("7.700000001E9")."""
+    text = text.strip()
+    if re.fullmatch(r"\d+(?:\.\d+)?[eE][+-]?\d+", text):
+        try:
+            number = Decimal(text)
+        except InvalidOperation:
+            return text
+        if number == number.to_integral_value() and 0 < number < Decimal(10) ** 12:
+            text = str(int(number))
     text = text.removesuffix(".0")
     if re.fullmatch(r"\d{9}|\d{11}", text):
         return "0" + text

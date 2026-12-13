@@ -89,6 +89,28 @@ def test_parse_registry_restores_leading_zero(tmp_path, stored):
     assert list(parse_registry(str(path), "list_MFO")) == [LEADING_ZERO]
 
 
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ("7.700000001E9", COMPANY),
+        ("7.700000001e+9", COMPANY),
+        ("7.70000000012E11", PERSON),
+        ("2.74000001E8", LEADING_ZERO),
+    ],
+)
+def test_parse_registry_reads_scientific_notation(tmp_path, stored, expected):
+    path = tmp_path / "r.xlsx"
+    path.write_bytes(_xlsx([("Реестр", [_row(stored)])]))
+    assert list(parse_registry(str(path), "list_MFO")) == [expected]
+
+
+@pytest.mark.parametrize("stored", ["7.7000000015E9", "1E13"])
+def test_parse_registry_skips_non_integral_or_too_long(tmp_path, stored):
+    path = tmp_path / "r.xlsx"
+    path.write_bytes(_xlsx([("Реестр", [_row(stored)])]))
+    assert parse_registry(str(path), "list_MFO") == {}
+
+
 def test_parse_registry_rejects_cut_short_file(tmp_path):
     path = tmp_path / "r.xlsx"
     path.write_bytes(b"PK\x03\x04 cut short")
