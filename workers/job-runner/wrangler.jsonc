@@ -11,6 +11,10 @@
     "enabled": true
   },
   "workers_dev": false,
+  // The tables live in this schema; the worker sets search_path to it.
+  "vars": {
+    "DATABASE_SCHEMA": "meraglym"
+  },
   "triggers": {
     "crons": ["* * * * *"]
   },
