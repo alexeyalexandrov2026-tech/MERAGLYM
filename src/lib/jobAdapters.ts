@@ -39,6 +39,8 @@ export const JOB_ADAPTERS: readonly JobAdapter[] = [
   { id: "kad_arbitr", label: "КАД — арбитражные дела", region: "RU", input: "inn", placeholder: "7707083893", requires: "RU IP / RU_PROXY_URL" },
   { id: "sudrf_courts", label: "ГАС «Правосудие» (sudrf)", region: "RU", input: "name", placeholder: "ПАО Сбербанк", requires: "RU IP / RU_PROXY_URL" },
   { id: "mvd_wanted", label: "МВД — федеральный розыск", region: "RU", input: "name", placeholder: "Иванов Иван", requires: "RU IP / RU_PROXY_URL" },
+  { id: "cbr_warning_list", label: "ЦБ РФ — признаки нелегальной деятельности", region: "RU", input: "inn", placeholder: "7707083893" },
+  { id: "zakupki_check", label: "ЕИС — госконтракты и РНП", region: "RU", input: "inn", placeholder: "7707083893", requires: "RU IP / RU_PROXY_URL" },
   { id: "holehe_recon", label: "Holehe — email на сайтах", region: "GLOBAL", input: "email", placeholder: "user@example.com" },
   { id: "email_recon", label: "GHunt — Google-аккаунт по email", region: "GLOBAL", input: "email", placeholder: "user@gmail.com", requires: "GHunt session" },
   { id: "social_recon", label: "Maigret + Social Analyzer — username", region: "GLOBAL", input: "username", placeholder: "johndoe" },
@@ -48,6 +50,8 @@ export const JOB_ADAPTERS: readonly JobAdapter[] = [
   { id: "camera_recon", label: "IP-камеры (HTTP/RTSP/ONVIF)", region: "GLOBAL", input: "ip", placeholder: "192.168.1.10", requires: "public IPs disabled by default" },
   { id: "darkweb_mapper", label: "TorBot — .onion crawler", region: "GLOBAL", input: "onion", placeholder: "http://…56 chars….onion" },
   { id: "spiderfoot_meta", label: "SpiderFoot — домен/IP", region: "GLOBAL", input: "domain", placeholder: "example.com" },
+  { id: "domain_recon", label: "Поддомены домена (subfinder / theHarvester)", region: "GLOBAL", input: "domain", placeholder: "example.com" },
+  { id: "typosquat_check", label: "dnstwist — похожие домены", region: "GLOBAL", input: "domain", placeholder: "example.com" },
   { id: "opencti_connector", label: "OpenCTI — поиск индикатора", region: "GLOBAL", input: "indicator", placeholder: "8.8.8.8", requires: "OPENCTI_URL + OPENCTI_TOKEN" },
   { id: "stix_ingest", label: "STIX 2.1 — импорт объектов", region: "GLOBAL", input: "stix", placeholder: '[{"type":"threat-actor","id":"threat-actor--1","name":"APT28"}]' },
 ] as const;

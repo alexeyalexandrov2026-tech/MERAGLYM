@@ -8,11 +8,11 @@ from meraglym.osint import ALL_ADAPTER_IDENTIFIERS, registry
 
 TOOL_ENV = ["SPIDERFOOT_PATH", "TORBOT_PATH", "GEOWIFI_PATH", "CCTVSCAN_PATH", "SOCIAL_ANALYZER_PATH",
             "MAIGRET_PATH", "HOLEHE_PATH", "GHUNT_PATH", "MERAGLYM_TOOLS_BIN", "OPENCTI_URL", "OPENCTI_TOKEN",
-            "ETHERSCAN_API_KEY", "BLOCKCHAIN_API_KEY"]
+            "ETHERSCAN_API_KEY", "BLOCKCHAIN_API_KEY", "SUBFINDER_PATH", "THEHARVESTER_PATH", "DNSTWIST_PATH"]
 
 
-def test_all_19_adapters_registered():
-    assert len(ALL_ADAPTER_IDENTIFIERS) == 19
+def test_all_23_adapters_registered():
+    assert len(ALL_ADAPTER_IDENTIFIERS) == 23
     assert set(registry.identifiers()) == set(ALL_ADAPTER_IDENTIFIERS)
     for ident in ALL_ADAPTER_IDENTIFIERS:
         assert registry.get_adapter(ident).identifier == ident
@@ -49,6 +49,8 @@ CASES = [
     ("email_recon", {"value": "a@example.com"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
     ("geospatial_mapper", {"value": "00:0C:42:1F:65:E9"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
     ("spiderfoot_meta", {"value": "example.com"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
+    ("domain_recon", {"value": "example.com"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
+    ("typosquat_check", {"value": "example.com"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
     ("darkweb_mapper", {"value": "http://" + "a" * 56 + ".onion"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
     ("camera_recon", {"value": "192.168.1.10"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
     ("opencti_connector", {"value": "1.2.3.4"}, "REQUIRES_USER_CREDENTIAL"),
@@ -67,7 +69,7 @@ async def test_missing_dependency_is_classified(bare_env, ident, payload, prefix
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ident", ["egrul_registry", "fns_tax", "efrsb_bankruptcy", "fssp_check", "kad_arbitr",
-                                   "rfsd_financials"])
+                                   "rfsd_financials", "cbr_warning_list", "zakupki_check"])
 async def test_ru_registries_validate_inn(ident):
     with pytest.raises(ValueError, match="INVALID_INPUT"):
         await registry.get_adapter(ident).execute({"value": "not-an-inn"})
