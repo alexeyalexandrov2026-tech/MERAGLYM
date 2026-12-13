@@ -94,6 +94,12 @@ export const dictionaries = {
       invitationOnlyHint: "Access only by invitation.",
       deprecated: "OUTDATED",
       deprecatedHint: "No longer maintained; may not work.",
+      archived: "ARCHIVED",
+      archivedHint: "The project's repository is archived: no more updates.",
+      stars: "★ {n}",
+      starsHint: "Stars on GitHub: how many people follow the project.",
+      updated: "UPDATED {date}",
+      updatedHint: "When the project last changed (latest commit or release).",
     },
     dashboard: {
       title: "MERAGLYM SYSTEM OVERVIEW",
@@ -116,7 +122,12 @@ export const dictionaries = {
       input: "WHAT TO ENTER",
       output: "WHAT YOU GET",
       opsec: "VISIBILITY TO THE TARGET",
-      opsecNote: "SAFETY NOTE"
+      opsecNote: "SAFETY NOTE",
+      platform: "PLATFORM",
+      instruction: "HOW TO START",
+      command: "POWERSHELL COMMAND",
+      copy: "COPY",
+      copied: "COPIED ✓"
     },
     searchPanel: {
       title: "SEARCH // ALL TOOLS",
@@ -317,6 +328,12 @@ export const dictionaries = {
       invitationOnlyHint: "Доступ только по приглашению.",
       deprecated: "УСТАРЕЛ",
       deprecatedHint: "Больше не поддерживается, может не работать.",
+      archived: "В АРХИВЕ",
+      archivedHint: "Репозиторий проекта в архиве: обновлений больше не будет.",
+      stars: "★ {n}",
+      starsHint: "Звёзды на GitHub: сколько людей следят за проектом.",
+      updated: "ОБНОВЛЁН {date}",
+      updatedHint: "Когда проект менялся последний раз (коммит или релиз).",
     },
     dashboard: {
       title: "СИСТЕМНЫЙ ОБЗОР MERAGLYM",
@@ -339,7 +356,12 @@ export const dictionaries = {
       input: "ЧТО ВВЕСТИ",
       output: "ЧТО ПОЛУЧИТЕ",
       opsec: "ЗАМЕТНОСТЬ ДЛЯ ЦЕЛИ",
-      opsecNote: "ЗАМЕТКА О БЕЗОПАСНОСТИ"
+      opsecNote: "ЗАМЕТКА О БЕЗОПАСНОСТИ",
+      platform: "ПЛАТФОРМА",
+      instruction: "ИНСТРУКЦИЯ",
+      command: "КОМАНДА POWERSHELL",
+      copy: "КОПИРОВАТЬ",
+      copied: "СКОПИРОВАНО ✓"
     },
     searchPanel: {
       title: "ПОИСК // ВСЕ ИНСТРУМЕНТЫ",

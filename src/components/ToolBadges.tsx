@@ -14,6 +14,9 @@ type BadgeNode = Pick<
   | "api"
   | "invitationOnly"
   | "deprecated"
+  | "archived"
+  | "stars"
+  | "lastActivity"
 >;
 
 type Tone = "ok" | "warn" | "bad" | "info";
@@ -33,12 +36,19 @@ function pricingKey(pricing: string | null): "free" | "freemium" | "paid" | null
   return null;
 }
 
+/** 950 -> "950", 12345 -> "12.3k", 1500000 -> "1.5M". */
+export function formatStars(stars: number): string {
+  if (stars < 1000) return String(stars);
+  if (stars < 1_000_000) return `${(stars / 1000).toFixed(stars < 10_000 ? 1 : 0).replace(/\.0$/, "")}k`;
+  return `${(stars / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
 /** The plain-language badges for a tool, in display order. */
 export function useToolBadges(node: BadgeNode): { key: string; label: string; hint: string; tone: Tone }[] {
   const { t } = useI18n();
   const out: { key: string; label: string; hint: string; tone: Tone }[] = [];
-  const add = (key: string, tone: Tone) =>
-    out.push({ key, label: t(`badges.${key}`), hint: t(`badges.${key}Hint`), tone });
+  const add = (key: string, tone: Tone, label = t(`badges.${key}`)) =>
+    out.push({ key, label, hint: t(`badges.${key}Hint`), tone });
 
   const status = node.status?.toLowerCase();
   if (status === "live") add("live", "ok");
@@ -60,6 +70,10 @@ export function useToolBadges(node: BadgeNode): { key: string; label: string; hi
   if (node.api) add("api", "info");
   if (node.invitationOnly) add("invitationOnly", "warn");
   if (node.deprecated) add("deprecated", "bad");
+  if (node.archived) add("archived", "bad");
+  if (node.stars != null) add("stars", "info", t("badges.stars").replace("{n}", formatStars(node.stars)));
+  // Year and month are enough to tell a living project from an abandoned one.
+  if (node.lastActivity) add("updated", "info", t("badges.updated").replace("{date}", node.lastActivity.slice(0, 7)));
   return out;
 }
 

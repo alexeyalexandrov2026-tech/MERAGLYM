@@ -22,6 +22,7 @@ export const TRANSLATED_FIELDS = [
   "input",
   "output",
   "opsecNote",
+  "instruction",
 ] as const;
 export type TranslatedField = (typeof TRANSLATED_FIELDS)[number];
 

@@ -37,6 +37,14 @@ model Node {
   api            Boolean?
   invitationOnly Boolean?
   deprecated     Boolean?
+  // How to get the tool running: 1-3 short steps, and a PowerShell command
+  // (winget, pip, npm, cargo, go get or git clone) that installs it.
+  instruction    String?
+  command        String?
+  platform       String? // comma-separated: windows, macos, linux, web, android, ios
+  stars          Int? // GitHub stars of the project, when it is a GitHub repository
+  lastActivity   String? // ISO date (YYYY-MM-DD) of the project's latest commit or release
+  archived       Boolean? // the upstream repository is archived
   createdAt      DateTime @default(now())
 
   @@index([parentId])

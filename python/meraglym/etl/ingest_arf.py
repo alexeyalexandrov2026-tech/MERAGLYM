@@ -27,6 +27,12 @@ class ArfNode(BaseModel):
     api: bool | None = None
     invitationOnly: bool | None = None
     deprecated: bool | None = None
+    instruction: str | None = None
+    command: str | None = None
+    platform: str | None = None
+    stars: int | None = None
+    lastActivity: str | None = None
+    archived: bool | None = None
     children: list["ArfNode"] | None = None
 
     def get_type(self) -> str:
@@ -128,6 +134,8 @@ def run_etl(source: str):
                     node.bestFor, node.input, node.output, node.opsec, node.opsecNote,
                     node.localInstall, node.googleDork, node.registration, node.editUrl,
                     node.api, node.invitationOnly, node.deprecated,
+                    node.instruction, node.command, node.platform, node.stars,
+                    node.lastActivity, node.archived,
                 )
                 if existing_id is not None:
                     matched[key] = existing_id
@@ -141,7 +149,9 @@ def run_etl(source: str):
                     SET type = %s, url = %s, description = %s, status = %s, pricing = %s,
                         "bestFor" = %s, input = %s, output = %s, opsec = %s, "opsecNote" = %s,
                         "localInstall" = %s, "googleDork" = %s, registration = %s, "editUrl" = %s,
-                        api = %s, "invitationOnly" = %s, deprecated = %s
+                        api = %s, "invitationOnly" = %s, deprecated = %s,
+                        instruction = %s, command = %s, platform = %s, stars = %s,
+                        "lastActivity" = %s, archived = %s
                     WHERE id = %s
                 ''', [(*params, node_id) for node_id, params in updates.items()])
 
@@ -152,9 +162,12 @@ def run_etl(source: str):
                         name, "parentId", type, url, description, status, pricing,
                         "bestFor", input, output, opsec, "opsecNote",
                         "localInstall", "googleDork", registration, "editUrl",
-                        api, "invitationOnly", deprecated, "createdAt"
+                        api, "invitationOnly", deprecated,
+                        instruction, command, platform, stars, "lastActivity", archived,
+                        "createdAt"
                     ) VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s
                     ) RETURNING id
                 ''', list(inserts.values()), returning=True)
                 # executemany(returning=True) gives one result set per inserted

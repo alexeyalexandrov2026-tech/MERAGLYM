@@ -183,3 +183,34 @@ test("a source on another host is refused before anything is fetched or written"
   await assert.rejects(ingestArf(client, { source: "https://10.0.0.5/arf.json" }), /source host must be one of/);
   assert.equal(rows.length, 0);
 });
+
+test("install details (instruction, command, rating) are stored and a change to them is written", async () => {
+  const { client, rows, writes } = fakeClient();
+  const tool: ArfNode = {
+    name: "Sherlock",
+    url: "https://github.com/sherlock-project/sherlock",
+    instruction: "1. Install it. 2. Run sherlock <username>.",
+    command: "pip install sherlock-project",
+    platform: "windows,macos,linux",
+    stars: 60000,
+    lastActivity: "2026-11-30",
+    archived: false,
+  };
+  await ingestArf(client, { source: writeTree({ name: "Root", children: [tool] }) });
+  const stored = rows.find((r) => r.name === "Sherlock");
+  assert.equal(stored?.command, "pip install sherlock-project");
+  assert.equal(stored?.stars, 60000);
+  assert.equal(stored?.lastActivity, "2026-11-30");
+  assert.equal(stored?.archived, false);
+
+  const before = writes.n;
+  const unchanged = await ingestArf(client, { source: writeTree({ name: "Root", children: [tool] }) });
+  assert.equal(unchanged.updated, 0);
+  assert.equal(writes.n, before);
+
+  const bumped = await ingestArf(client, {
+    source: writeTree({ name: "Root", children: [{ ...tool, stars: 61000, archived: true }] }),
+  });
+  assert.equal(bumped.updated, 1);
+  assert.equal(rows.find((r) => r.name === "Sherlock")?.archived, true);
+});

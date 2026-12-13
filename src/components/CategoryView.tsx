@@ -7,6 +7,7 @@ import { isWebUrl } from "@/lib/url";
 import { isFree } from "@/lib/pricing";
 import { categoryBlurb, categoryIcon } from "@/lib/categoryInfo";
 import ToolBadges from "./ToolBadges";
+import ToolInstall from "./ToolInstall";
 
 /** Cards drawn at once in a category; "show more" adds another page. */
 const PAGE_SIZE = 100;
@@ -155,6 +156,7 @@ function ToolCard({ node, section }: { node: Node; section: string | null }) {
       <div className="tool-name">{node.name}</div>
       {node.description && <p className="tool-description">{node.description}</p>}
       <ToolBadges node={node} />
+      <ToolInstall node={node} />
       {open && (
         <dl className="tool-details">
           {details
