@@ -1,0 +1,42 @@
+// Job runner: the Python worker on Cloudflare Containers, started by cron.
+// Deploy: npx wrangler deploy -c workers/job-runner/wrangler.jsonc (needs Docker
+// to build the image). Secrets: DATABASE_URL (required), RU_PROXY_URL (optional).
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "meraglym-job-runner",
+  "main": "src/index.ts",
+  "upload_source_maps": true,
+  "compatibility_date": "2026-12-07",
+  "observability": {
+    "enabled": true
+  },
+  "workers_dev": false,
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "containers": [
+    {
+      "class_name": "JobRunner",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "../../python/Dockerfile"
+        }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "JOB_RUNNER",
+        "class_name": "JobRunner"
+      }
+    ]
+  },
+  "exports": {
+    "JobRunner": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  }
+}
