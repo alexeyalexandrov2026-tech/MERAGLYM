@@ -5,6 +5,7 @@ import { buildJobPayload } from "@/lib/jobAdapters";
 import { authFailureResponse, identify, requireRole, roleAtLeast } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { caseProblemForJob, jobScope, parseId } from "@/lib/cases";
+import { errorSummary } from "@/lib/jobErrors";
 
 export const dynamic = "force-dynamic";
 
@@ -35,8 +36,19 @@ export async function GET(request: Request) {
       take: 50,
       omit: { result: true },
     });
+    // A transient failure keeps its traceback (worker.py); only admins get it in
+    // the list, others see the message line. GET /api/jobs/<id> has it in full.
+    const full = actor.role === "ADMIN";
     return NextResponse.json(
-      { counts, jobs: jobs.map((job) => ({ ...job, result: null, hasResult: job.status === "COMPLETED" })) },
+      {
+        counts,
+        jobs: jobs.map((job) => ({
+          ...job,
+          error: full ? job.error : errorSummary(job.error),
+          result: null,
+          hasResult: job.status === "COMPLETED",
+        })),
+      },
       { headers: NO_STORE },
     );
   } catch (error) {
