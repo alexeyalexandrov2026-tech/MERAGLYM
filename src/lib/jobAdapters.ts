@@ -8,6 +8,7 @@
 export type AdapterInput =
   | "inn"
   | "inn_ogrn"
+  | "bin_kz"
   | "email"
   | "username"
   | "name"
@@ -23,7 +24,7 @@ export type AdapterInput =
 export interface JobAdapter {
   id: string;
   label: string;
-  region: "RU" | "GLOBAL";
+  region: "RU" | "KZ" | "GLOBAL";
   input: AdapterInput;
   placeholder: string;
   /** Short note on what the worker host needs (shown in the UI). */
@@ -41,6 +42,8 @@ export const JOB_ADAPTERS: readonly JobAdapter[] = [
   { id: "mvd_wanted", label: "МВД — федеральный розыск", region: "RU", input: "name", placeholder: "Иванов Иван", requires: "RU IP / RU_PROXY_URL" },
   { id: "cbr_warning_list", label: "ЦБ РФ — признаки нелегальной деятельности", region: "RU", input: "inn", placeholder: "7707083893" },
   { id: "zakupki_check", label: "ЕИС — госконтракты и РНП", region: "RU", input: "inn", placeholder: "7707083893", requires: "RU IP / RU_PROXY_URL" },
+  { id: "kz_goszakup_rnu", label: "РК — недобросовестные участники госзакупок (РНУ)", region: "KZ", input: "bin_kz", placeholder: "940140000385" },
+  { id: "kz_kgd_risk", label: "РК КГД — неблагонадёжные НП и ликвидация", region: "KZ", input: "bin_kz", placeholder: "940140000385", requires: "KGD_PORTAL_TOKEN" },
   { id: "holehe_recon", label: "Holehe — email на сайтах", region: "GLOBAL", input: "email", placeholder: "user@example.com" },
   { id: "email_recon", label: "GHunt — Google-аккаунт по email", region: "GLOBAL", input: "email", placeholder: "user@gmail.com", requires: "GHunt session" },
   { id: "social_recon", label: "Maigret + Social Analyzer — username", region: "GLOBAL", input: "username", placeholder: "johndoe" },
@@ -60,6 +63,7 @@ export const JOB_ADAPTERS: readonly JobAdapter[] = [
 const VALIDATORS: Record<Exclude<AdapterInput, "stix">, RegExp> = {
   inn: /^(\d{10}|\d{12})$/,
   inn_ogrn: /^(\d{10}|\d{12}|\d{13}|\d{15})$/,
+  bin_kz: /^\d{12}$/,
   email: /^[A-Za-z0-9_][A-Za-z0-9_.+-]*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/,
   username: /^@?[A-Za-z0-9_][A-Za-z0-9_.-]{1,63}$/,
   name: /^[\p{L}\p{N} .,'"«»()-]{2,200}$/u,

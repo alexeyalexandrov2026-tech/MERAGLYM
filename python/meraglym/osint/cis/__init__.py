@@ -4,6 +4,8 @@ from .egrul import EgrulAdapter
 from .fns import FnsAdapter
 from .fssp import FsspAdapter
 from .kad import KadAdapter
+from .kz_goszakup import KzGoszakupRnuAdapter
+from .kz_kgd import KzKgdRiskAdapter
 from .mvd import MvdAdapter
 from .rfsd import RfsdAdapter
 from .sudrf import SudrfAdapter
@@ -16,6 +18,8 @@ __all__ = [
     "FnsAdapter",
     "FsspAdapter",
     "KadAdapter",
+    "KzGoszakupRnuAdapter",
+    "KzKgdRiskAdapter",
     "MvdAdapter",
     "RfsdAdapter",
     "SudrfAdapter",

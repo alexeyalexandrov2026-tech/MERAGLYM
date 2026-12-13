@@ -24,6 +24,7 @@ const REQUIRES_RU: Record<string, string> = {
   "ETH: ETHERSCAN_API_KEY": "ETH: ETHERSCAN_API_KEY",
   "public IPs disabled by default": "публичные IP по умолчанию отключены",
   "OPENCTI_URL + OPENCTI_TOKEN": "OPENCTI_URL + OPENCTI_TOKEN",
+  "KGD_PORTAL_TOKEN": "токен КГД (KGD_PORTAL_TOKEN)",
 };
 
 const mono: React.CSSProperties = { fontFamily: "var(--font-mono)" };

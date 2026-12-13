@@ -80,11 +80,11 @@ When the variable is unset and the tool is not on `PATH`, the adapter reports
 Credential-gated adapters read their secrets from the environment:
 
 `ETHERSCAN_API_KEY` (or `BLOCKCHAIN_API_KEY`) for Ethereum in `crypto_recon`, `OPENCTI_URL` + `OPENCTI_TOKEN` (`opencti_connector`),
-and a valid GHunt session (`email_recon`).
+a valid GHunt session (`email_recon`), and `KGD_PORTAL_TOKEN` (`kz_kgd_risk`).
 
 ## Adapters and worker-host setup
 
-All 23 adapters are registered when `meraglym.osint` is imported (the worker does
+All 25 adapters are registered when `meraglym.osint` is imported (the worker does
 this). An adapter whose tool, library or credential is missing fails the job
 immediately with a classified error instead of retrying:
 
@@ -99,6 +99,8 @@ immediately with a classified error instead of retrying:
 | `egrul_registry`, `fns_tax`, `efrsb_bankruptcy`, `fssp_check`, `kad_arbitr` | INN (OGRN for EGRUL) | `atomno-mcp-fns-check` (dependency) + Russian IP or `RU_PROXY_URL` |
 | `rfsd_financials`, `sudrf_courts`, `mvd_wanted` | INN / name | Russian IP or `RU_PROXY_URL` |
 | `zakupki_check` | INN | Russian IP or `RU_PROXY_URL` (ЕИС: contracts + register of dishonest suppliers) |
+| `kz_goszakup_rnu` | БИН/ИИН (KZ) | network access to goszakup.gov.kz (`KZ_PROXY_URL` if blocked) |
+| `kz_kgd_risk` | БИН/ИИН (KZ) | `KGD_PORTAL_TOKEN` (КГД issues it on request: portal.kgd.gov.kz → API сервисы); `KGD_PORTAL_HOST` optional |
 | `cbr_warning_list` | INN | network access to cbr.ru (the ~11 MB list is cached in memory for 12 h); `RU_PROXY_URL` if blocked |
 | `holehe_recon` | email | `holehe` on `PATH` / `MERAGLYM_TOOLS_BIN` |
 | `social_recon` | username | `maigret` and/or `social-analyzer` on `PATH` |
