@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { contentSecurityPolicy } from "./src/lib/csp";
 
 // The desktop (Electron) build sets MERAGLYM_TARGET=desktop at build time. Every
 // other build — the Cloudflare/OpenNext web deploy, Docker, CI — is a "web"
@@ -17,25 +18,14 @@ const sqliteRuntimeFiles = [
 ];
 
 // Baseline security headers for every response (web, Docker and desktop).
-// Every resource comes from the app itself (next/font self-hosts the fonts), so
-// the CSP allows only 'self'. Scripts and styles keep 'unsafe-inline' because
-// Next.js inlines its bootstrap scripts; a stricter policy would need
-// per-request nonces, which would make every page dynamic.
-const contentSecurityPolicy = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "connect-src 'self'",
-  "frame-ancestors 'none'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-].join("; ");
+// The CSP is built in src/lib/csp.ts (it also lets web builds reach Supabase Auth).
+const csp = contentSecurityPolicy({
+  desktop: isDesktop,
+  supabaseUrl: process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL,
+});
 
 const securityHeaders = [
-  { key: "Content-Security-Policy", value: contentSecurityPolicy },
+  { key: "Content-Security-Policy", value: csp },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
