@@ -8,7 +8,7 @@ from meraglym.osint import ALL_ADAPTER_IDENTIFIERS, registry
 
 TOOL_ENV = ["SPIDERFOOT_PATH", "TORBOT_PATH", "GEOWIFI_PATH", "CCTVSCAN_PATH", "SOCIAL_ANALYZER_PATH",
             "MAIGRET_PATH", "HOLEHE_PATH", "GHUNT_PATH", "MERAGLYM_TOOLS_BIN", "OPENCTI_URL", "OPENCTI_TOKEN",
-            "ETHERSCAN_API_KEY", "BLOCKCHAIN_API_KEY", "SUBFINDER_PATH", "THEHARVESTER_PATH", "DNSTWIST_PATH", "KGD_PORTAL_TOKEN"]
+            "ETHERSCAN_API_KEY", "BLOCKCHAIN_API_KEY", "SUBFINDER_PATH", "THEHARVESTER_PATH", "DNSTWIST_PATH"]
 
 
 def test_all_25_adapters_registered():
@@ -55,7 +55,6 @@ CASES = [
     ("camera_recon", {"value": "192.168.1.10"}, "EXTERNAL_DEPENDENCY_UNAVAILABLE"),
     ("opencti_connector", {"value": "1.2.3.4"}, "REQUIRES_USER_CREDENTIAL"),
     ("crypto_recon", {"value": "0x" + "1" * 40}, "REQUIRES_USER_CREDENTIAL"),
-    ("kz_kgd_risk", {"value": "940140000385"}, "REQUIRES_USER_CREDENTIAL"),
 ]
 
 

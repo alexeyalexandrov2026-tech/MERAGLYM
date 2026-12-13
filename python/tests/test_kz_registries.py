@@ -1,4 +1,10 @@
 """kz_goszakup_rnu and kz_kgd_risk on synthetic inputs (no network). The БИН values are made up but checksum-valid."""
+import io
+import pathlib
+import sqlite3
+import types
+import zipfile
+
 import pytest
 
 from meraglym.osint.cis import kz_goszakup, kz_kgd
@@ -126,42 +132,148 @@ async def test_goszakup_not_listed_skips_records_page(monkeypatch):
 
 # --- КГД ------------------------------------------------------------------------------------------
 
-UNRELIABLE = [{
-    "iin": LISTED, "rnn": "000000000000", "name": "ТОО Пример", "directorFullName": "Директор Д.",
-    "directorIin": "000000000000", "directorRnn": "000000000000",
-    "taxpayerDataList": [{"unreliableTaxpayerDataCategory": "Бездействующие", "taxOrgCode": "6201",
-                          "dataReportDate": "2026-10-01", "actType": "Акт обследования", "actNumber": "7",
-                          "actCreateDate": "2026-09-20"}],
-}]
+HEADER = ["№", "ИИН/БИН", "РНН", "Наименование налогоплательщика", "ФИО налогоплательщика", "ФИО руководителя",
+          "ИИН руководителя", "РНН руководителя", "Номер решения суда", "Дата решения суда"]
+
+
+def _xlsx(rows):
+    """Minimal XLSX with inline strings, laid out like КГД's exports: title, header, data, footnote."""
+    def cell(col, text):
+        return f'<c r="{col}" t="inlineStr"><is><t>{text}</t></is></c>'
+    body = []
+    for i, row in enumerate([["Список"], HEADER, *rows, ["* сноска"]], start=1):
+        body.append(f'<row r="{i}">' + "".join(cell(chr(65 + j) + str(i), v) for j, v in enumerate(row)) + "</row>")
+    sheet = ('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+             + "".join(body) + "</sheetData></worksheet>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+    return buf.getvalue()
+
+
+BANKRUPT_ROW = ["1", LISTED, "000000000000", "ТОО Пример", "", "Директор Д.", "000000000001", "000000000002",
+                "2-1/2026", "01.10.2026"]
+
+
+@pytest.fixture
+def kgd(monkeypatch, tmp_path):
+    """Isolated cache, no minimum sizes, and a fake КГД that serves one XLSX per list type."""
+    monkeypatch.setenv("KZ_KGD_CACHE_DIR", str(tmp_path))
+    monkeypatch.delenv("KGD_PORTAL_TOKEN", raising=False)
+    monkeypatch.setattr(kz_kgd, "MIN_ROWS", {})
+    files = {t: _xlsx([]) for t in kz_kgd.LISTS}
+    files["BANKRUPT"] = _xlsx([BANKRUPT_ROW])
+    downloads = []
+
+    async def download(client, host, list_type, dest):
+        downloads.append(list_type)
+        data = files[list_type]
+        if isinstance(data, Exception):
+            raise data
+        pathlib.Path(dest).write_bytes(data)
+    monkeypatch.setattr(kz_kgd, "_download", download)
+    _install(monkeypatch, kz_kgd, lambda method, url, params: _FakeResponse(json_data=LIQUIDATED))
+    return types.SimpleNamespace(files=files, downloads=downloads)
+
+
 LIQUIDATED = {"taxpayers": {"content": [{"ru": "ТОО Пример", "iinBin": LISTED, "beginDate": "2026-11-01",
                                          "type": "UL"}]}, "status": "200"}
 
 
+def test_parse_list_keeps_only_safe_columns(tmp_path):
+    path = tmp_path / "l.xlsx"
+    path.write_bytes(_xlsx([BANKRUPT_ROW, ["2", "not-a-code"]]))
+    ((code, data),) = kz_kgd.parse_list(str(path), "BANKRUPT")
+    assert code == LISTED
+    assert data == {"Наименование налогоплательщика": "ТОО Пример", "ФИО руководителя": "Директор Д.",
+                    "Номер решения суда": "2-1/2026", "Дата решения суда": "01.10.2026"}
+
+
+@pytest.mark.parametrize("content,error", [
+    (b"PK\x03\x04 cut short", "not a complete XLSX"),
+    (None, "no ИИН/БИН header"),
+])
+def test_parse_list_rejects_broken_exports(tmp_path, content, error):
+    path = tmp_path / "l.xlsx"
+    if content is None:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("xl/worksheets/sheet1.xml", '<worksheet xmlns="http://schemas.openxmlformats.org/'
+                       'spreadsheetml/2006/main"><sheetData></sheetData></worksheet>')
+        content = buf.getvalue()
+    path.write_bytes(content)
+    with pytest.raises(ValueError, match=error):
+        kz_kgd.parse_list(str(path), "BANKRUPT")
+
+
+def test_parse_list_enforces_minimum_size(tmp_path):
+    path = tmp_path / "l.xlsx"
+    path.write_bytes(_xlsx([BANKRUPT_ROW]))
+    with pytest.raises(ValueError, match="expected at least"):
+        kz_kgd.parse_list(str(path), "INACTIVE")
+
+
 @pytest.mark.asyncio
-async def test_kgd_reports_categories_and_liquidation(monkeypatch):
-    monkeypatch.setenv("KGD_PORTAL_TOKEN", "test-token")
-    client = _install(monkeypatch, kz_kgd, lambda method, url, body: _FakeResponse(
-        json_data=UNRELIABLE if method == "POST" else LIQUIDATED))
+async def test_kgd_lists_without_token(kgd):
     (obs,) = await KzKgdRiskAdapter().execute({"value": LISTED})
     md = obs["metadata"]
-    assert md["unreliable"] is True and md["unreliable_categories"] == ["Бездействующие"]
-    assert md["in_liquidation"] is True and md["liquidation"]["begin_date"] == "2026-11-01"
-    assert "000000000000" not in str(md)  # director ИИН/РНН are dropped
-    assert all(call[3]["X-Portal-Token"] == "test-token" for call in client.calls)
+    assert md["listed"] is True and md["lists_found"] == ["признан банкротом"]
+    assert md["entries"][0]["Номер решения суда"] == "2-1/2026" and md["name"] == "ТОО Пример"
+    assert set(md["lists_checked"]) == set(kz_kgd.LISTS) and md["lists_unavailable"] == {}
+    assert md["liquidation_checked"] is False and md["in_liquidation"] is None
+    assert "000000000001" not in str(md) and "000000000002" not in str(md)  # director ИИН, РНН dropped
 
 
 @pytest.mark.asyncio
-async def test_kgd_clean_taxpayer(monkeypatch):
-    monkeypatch.setenv("KGD_PORTAL_TOKEN", "test-token")
-    _install(monkeypatch, kz_kgd, lambda method, url, body: _FakeResponse(
-        json_data=[] if method == "POST" else {"taxpayers": {"content": []}}))
+async def test_kgd_uses_cache_within_a_day(kgd):
+    await KzKgdRiskAdapter().execute({"value": LISTED})
+    first = len(kgd.downloads)
     (obs,) = await KzKgdRiskAdapter().execute({"value": CLEAN})
-    assert obs["metadata"]["unreliable"] is False and obs["metadata"]["in_liquidation"] is False
+    assert len(kgd.downloads) == first and obs["metadata"]["listed"] is False
 
 
 @pytest.mark.asyncio
-async def test_kgd_rejected_token_is_credential_error(monkeypatch):
+async def test_kgd_cut_short_download_is_retried_then_reported(kgd):
+    kgd.files["INACTIVE"] = b"PK\x03\x04 cut short"
+    (obs,) = await KzKgdRiskAdapter().execute({"value": LISTED})
+    md = obs["metadata"]
+    assert kgd.downloads.count("INACTIVE") == kz_kgd.DOWNLOAD_ATTEMPTS
+    assert "INACTIVE" in md["lists_unavailable"] and "INACTIVE" not in md["lists_checked"]
+    assert md["listed"] is True
+
+
+@pytest.mark.asyncio
+async def test_kgd_falls_back_to_stale_cache(kgd, tmp_path):
+    await KzKgdRiskAdapter().execute({"value": LISTED})
+    with sqlite3.connect(tmp_path / "lists.sqlite") as conn:
+        conn.execute("UPDATE lists SET loaded_at = loaded_at - ?", (kz_kgd.REFRESH_SECONDS + 60,))
+    conn.close()
+    kgd.files["BANKRUPT"] = OSError("КГД down")
+    (obs,) = await KzKgdRiskAdapter().execute({"value": LISTED})
+    md = obs["metadata"]
+    assert "BANKRUPT" in md["stale_lists"] and md["listed"] is True
+
+
+@pytest.mark.asyncio
+async def test_kgd_no_list_at_all_is_service_error(kgd):
+    for t in kz_kgd.LISTS:
+        kgd.files[t] = OSError("КГД down")
+    with pytest.raises(RuntimeError, match="REQUIRES_EXTERNAL_SERVICE"):
+        await KzKgdRiskAdapter().execute({"value": LISTED})
+
+
+@pytest.mark.asyncio
+async def test_kgd_liquidation_with_token(kgd, monkeypatch):
+    monkeypatch.setenv("KGD_PORTAL_TOKEN", "test-token")
+    (obs,) = await KzKgdRiskAdapter().execute({"value": LISTED})
+    md = obs["metadata"]
+    assert md["liquidation_checked"] is True and md["in_liquidation"] is True
+    assert md["liquidation"]["begin_date"] == "2026-11-01"
+
+
+@pytest.mark.asyncio
+async def test_kgd_rejected_token_is_credential_error(kgd, monkeypatch):
     monkeypatch.setenv("KGD_PORTAL_TOKEN", "bad")
-    _install(monkeypatch, kz_kgd, lambda method, url, body: _FakeResponse(status_code=403))
+    _install(monkeypatch, kz_kgd, lambda method, url, params: _FakeResponse(status_code=403))
     with pytest.raises(RuntimeError, match="REQUIRES_USER_CREDENTIAL"):
         await KzKgdRiskAdapter().execute({"value": LISTED})
