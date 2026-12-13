@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import type { Node } from "@prisma/client";
 import type { Locale } from "@/lib/i18n";
 import type { CategorySummary } from "@/lib/catalog";
@@ -9,6 +9,7 @@ import NodeView from "./NodeView";
 import Navigation from "./Navigation";
 import SearchPanel from "./SearchPanel";
 import JobsPanel from "./JobsPanel";
+import EntitiesPanel from "./EntitiesPanel";
 import HomeView from "./HomeView";
 import CategoryView from "./CategoryView";
 import { useI18n } from "@/lib/i18nContext";
@@ -24,6 +25,9 @@ export default function Dashboard({ initialNodes, categories, stats }: Dashboard
   const [currentView, setCurrentView] = useState("overview");
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  // An entity card asked for from a job result, opened once the panel is up.
+  const [entityToOpen, setEntityToOpen] = useState<number | null>(null);
+  const clearEntityToOpen = useCallback(() => setEntityToOpen(null), []);
   const { t, locale, setLocale } = useI18n();
 
   // Look the category up on every render so its name follows a language switch.
@@ -96,8 +100,17 @@ export default function Dashboard({ initialNodes, categories, stats }: Dashboard
         <SearchPanel initialQuery={searchQuery} />
       )}
 
+      {currentView === "entities" && (
+        <EntitiesPanel openId={entityToOpen} onOpened={clearEntityToOpen} />
+      )}
+
       {currentView === "jobs" && (
-        <JobsPanel />
+        <JobsPanel
+          onOpenEntity={(id) => {
+            setEntityToOpen(id);
+            setCurrentView("entities");
+          }}
+        />
       )}
     </div>
   );
