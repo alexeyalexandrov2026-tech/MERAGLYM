@@ -49,7 +49,7 @@ def _is_permanent(exc: BaseException) -> bool:
 
 
 # Adapter.region -> Prisma Region enum used by the "Source" table.
-_SOURCE_REGIONS = {"RU": "CIS", "GLOBAL": "GLOBAL"}
+_SOURCE_REGIONS = {"RU": "CIS", "KZ": "CIS", "GLOBAL": "GLOBAL"}
 
 
 class _Heartbeat:

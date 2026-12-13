@@ -10,6 +10,7 @@ ALL_ADAPTER_IDENTIFIERS = (
     # CIS / Russian registries
     "egrul_registry", "rfsd_financials", "efrsb_bankruptcy", "fns_tax", "fssp_check",
     "kad_arbitr", "sudrf_courts", "mvd_wanted", "cbr_warning_list", "zakupki_check",
+    "kz_goszakup_rnu", "kz_kgd_risk",
     # Global
     "stix_ingest", "email_recon", "holehe_recon", "social_recon", "geospatial_mapper",
     "metadata_extractor", "crypto_recon", "camera_recon", "darkweb_mapper",
