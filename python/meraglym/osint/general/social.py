@@ -110,6 +110,20 @@ class SocialMediaAdapter(BaseAdapter):
             raise dependency_error(f"none of the requested engines {engines} is installed.")
         if errors and not obs and len(errors) == attempted:
             raise service_error("; ".join(errors))
+        if obs:
+            # The username itself, linked to every account found under it.
+            obs.append({
+                "entity_type": "Username",
+                "entity_value": username,
+                "metadata": {"accounts": len(obs)},
+                "confidence": 0.9,
+                "reliability": 0.8,
+                "relationships": [
+                    {"type": "HAS_ACCOUNT", "target_type": "Account", "target_value": o["entity_value"],
+                     "confidence": o.get("confidence")}
+                    for o in obs
+                ],
+            })
         return obs
 
 

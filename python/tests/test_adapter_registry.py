@@ -230,7 +230,37 @@ def test_stix_maps_common_types_and_relationships():
     assert any(o["entity_type"] == "Indicator" for o in obs)
     assert not any(o["entity_value"] is None for o in obs)
     apt = next(o for o in obs if o["entity_value"] == "APT28")
-    assert apt["metadata"]["relationships"][0] == {"type": "uses", "target_type": "Malware", "target": "X-Agent"}
+    assert apt["relationships"] == [{"type": "uses", "target_type": "Malware", "target_value": "X-Agent"}]
+    assert "relationships" not in apt["metadata"]
+    # A simple equality pattern links the indicator to the observable it names.
+    indicator = next(o for o in obs if o["entity_type"] == "Indicator")
+    assert indicator["relationships"] == [
+        {"type": "BASED_ON", "target_type": "IPAddress", "target_value": "1.2.3.4", "confidence": 0.9}
+    ]
+
+
+def test_stix_relationship_confidence_and_complex_patterns():
+    import asyncio
+
+    from meraglym.osint.general.stix import StixAdapter
+
+    objs = [
+        {"type": "malware", "id": "malware--1", "name": "Dropper"},
+        {"type": "domain-name", "id": "domain-name--1", "value": "c2.example"},
+        {"type": "indicator", "id": "indicator--1",
+         "pattern": "[ipv4-addr:value = '1.2.3.4' OR ipv4-addr:value = '5.6.7.8']"},
+        {"type": "relationship", "source_ref": "malware--1", "target_ref": "domain-name--1",
+         "relationship_type": "communicates-with", "confidence": 70},
+        {"type": "relationship", "source_ref": "malware--1", "target_ref": "missing--1", "relationship_type": "uses"},
+        {"type": "relationship", "source_ref": "malware--1", "target_ref": "domain-name--1", "relationship_type": ""},
+    ]
+    obs = asyncio.run(StixAdapter().execute({"objects": objs}))
+    dropper = next(o for o in obs if o["entity_value"] == "Dropper")
+    assert dropper["relationships"] == [
+        {"type": "communicates-with", "target_type": "Domain", "target_value": "c2.example", "confidence": 0.7}
+    ]
+    indicator = next(o for o in obs if o["entity_type"] == "Indicator")
+    assert "relationships" not in indicator
 
 
 def test_stix_files_without_a_hash_stay_distinct():
