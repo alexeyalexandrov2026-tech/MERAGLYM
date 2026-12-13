@@ -62,6 +62,9 @@ model Job {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
+  observations  Observation[]
+  relationships Relationship[]
+
   @@index([createdById])
   @@index([caseId])
   @@index([status, createdAt])
@@ -83,7 +86,8 @@ model Source {
   updatedAt    DateTime  @updatedAt
 
   adapters     SourceAdapter[]
-  observations Observation[]
+  observations  Observation[]
+  relationships Relationship[]
 }
 
 model SourceAdapter {
@@ -126,11 +130,19 @@ model Relationship {
   source         Entity   @relation("SourceEntity", fields: [sourceEntityId], references: [id], onDelete: Cascade)
   target         Entity   @relation("TargetEntity", fields: [targetEntityId], references: [id], onDelete: Cascade)
   createdAt      DateTime @default(now())
+  // Which adapter reported the relationship last, in which job, and when.
+  sourceId       Int?
+  originSource   Source?  @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  jobId          Int?
+  job            Job?     @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  updatedAt      DateTime @default(now()) @updatedAt
 
   @@unique([sourceEntityId, targetEntityId, type])
   @@index([type])
   // sourceEntityId is covered by the unique index above.
   @@index([targetEntityId])
+  @@index([sourceId])
+  @@index([jobId])
 }
 
 model Observation {
@@ -139,12 +151,17 @@ model Observation {
   entity       Entity   @relation(fields: [entityId], references: [id], onDelete: Cascade)
   sourceId     Int?
   originSource Source?  @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  // The job that recorded it (also kept in payload.job_id); scopes what an
+  // analyst may see to the results of their own jobs.
+  jobId        Int?
+  job          Job?     @relation(fields: [jobId], references: [id], onDelete: SetNull)
   timestamp    DateTime @default(now()) // When this was observed
   payload      Json // The raw or normalized observation data
   createdAt    DateTime @default(now())
   
   @@index([entityId])
   @@index([sourceId])
+  @@index([jobId])
 }
 
 model Location {

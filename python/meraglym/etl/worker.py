@@ -128,6 +128,11 @@ def _run_job(conn, job_id: int, job_type: str, payload: dict) -> dict:
     if job_type == "run_adapter":
         import asyncio
 
+        from meraglym.intelligence.normalize import (
+            normalize_relationship_type,
+            normalize_type,
+            normalize_value,
+        )
         from meraglym.intelligence.resolution import EntityResolutionEngine
         from meraglym.osint.registry import registry
 
@@ -152,26 +157,73 @@ def _run_job(conn, job_id: int, job_type: str, payload: dict) -> dict:
         resolution_engine = EntityResolutionEngine(conn, autocommit=False)
         source_id = resolution_engine.ensure_source(adapter_id, _SOURCE_REGIONS.get(getattr(adapter, "region", "GLOBAL"), "GLOBAL"))
 
+        # An observation may list relationships to other entities:
+        #   {"type": "DIRECTOR_OF", "target_type": "Company", "target_value": "...", "confidence": 0.9}
+        # A target that is not itself an observation of this job is created
+        # (or found) and gets an observation of its own, so its origin is known.
+        def entity_key(entity_type, value):
+            kind = normalize_type(entity_type)
+            return kind, normalize_value(kind, str(value))
+
+        obs_keys = [entity_key(o["entity_type"], o["entity_value"]) for o in kept]
+        rels = []  # (index of the source observation, relationship, target key)
+        for i, obs in enumerate(kept):
+            reported = obs.get("relationships")
+            for rel in reported if isinstance(reported, list) else []:
+                if not isinstance(rel, dict) or not rel.get("type") or not rel.get("target_type"):
+                    continue
+                if rel.get("target_value") in (None, ""):
+                    continue
+                rels.append((i, rel, entity_key(rel["target_type"], rel["target_value"])))
+        target_keys = sorted({k for _, _, k in rels} - set(obs_keys))
+        target_confidence = {
+            k: max((r.get("confidence") or 0.0) for _, r, rk in rels if rk == k) or None for k in target_keys
+        }
+
         # Write in (type, value) order so concurrent jobs lock shared entities in
         # the same order (no deadlocks); results keep the adapter's order.
-        for i in sorted(range(len(kept)), key=lambda i: (str(kept[i]["entity_type"]), str(kept[i]["entity_value"]))):
-            obs = kept[i]
-            entity_id = resolution_engine.insert_or_resolve(
-                entity_type=obs["entity_type"],
-                value=str(obs["entity_value"]),
-                metadata=obs.get("metadata"),
-                confidence=obs.get("confidence"),
-                reliability=obs.get("reliability"),
-                aliases=(obs.get("metadata") or {}).get("aliases", [])
-            )
-            resolution_engine.record_observation(entity_id, source_id, {
-                "job_id": job_id,
-                "adapter": adapter_id,
-                "confidence": obs.get("confidence"),
-                "reliability": obs.get("reliability"),
-                "metadata": obs.get("metadata"),
-            })
-            obs["resolved_entity_id"] = entity_id
+        items = [(obs_keys[i], 0, i) for i in range(len(kept))] + [(k, 1, n) for n, k in enumerate(target_keys)]
+        target_ids: dict = {}
+        for key, kind, ref in sorted(items):
+            if kind == 0:
+                obs = kept[ref]
+                entity_id = resolution_engine.insert_or_resolve(
+                    entity_type=obs["entity_type"],
+                    value=str(obs["entity_value"]),
+                    metadata=obs.get("metadata"),
+                    confidence=obs.get("confidence"),
+                    reliability=obs.get("reliability"),
+                    aliases=(obs.get("metadata") or {}).get("aliases", [])
+                )
+                resolution_engine.record_observation(entity_id, source_id, {
+                    "job_id": job_id,
+                    "adapter": adapter_id,
+                    "confidence": obs.get("confidence"),
+                    "reliability": obs.get("reliability"),
+                    "metadata": obs.get("metadata"),
+                })
+                obs["resolved_entity_id"] = entity_id
+            else:
+                entity_id = resolution_engine.insert_or_resolve(
+                    entity_type=key[0], value=key[1], confidence=target_confidence[key],
+                )
+                resolution_engine.record_observation(entity_id, source_id, {
+                    "job_id": job_id,
+                    "adapter": adapter_id,
+                    "via": "relationship",
+                    "confidence": target_confidence[key],
+                })
+                target_ids[key] = entity_id
+        ids_by_key = {obs_keys[i]: kept[i]["resolved_entity_id"] for i in range(len(kept))} | target_ids
+
+        links = sorted(
+            (kept[i]["resolved_entity_id"], ids_by_key[k], normalize_relationship_type(rel["type"]), rel.get("confidence"))
+            for i, rel, k in rels
+        )
+        linked = 0
+        for source_entity, target_entity, rel_type, rel_confidence in links:
+            if resolution_engine.link(source_entity, target_entity, rel_type, rel_confidence, source_id, job_id):
+                linked += 1
 
         return {
             "status": "success",
@@ -180,6 +232,7 @@ def _run_job(conn, job_id: int, job_type: str, payload: dict) -> dict:
             "total": total,
             "truncated": truncated,
             "dropped": dropped,
+            "relationships": linked,
             "duration_seconds": round(time.monotonic() - started, 1),
             "observations": kept,
         }
@@ -303,14 +356,15 @@ def purge_expired(conn, data_days: float | None = None, audit_days: float | None
     """Delete personal data past its retention period. Returns counts per kind.
 
     Only finished jobs (COMPLETED, FAILED) are cleared, by their last update;
-    the job row stays, so counts and timings remain. An entity is deleted when
+    the job row stays, so counts and timings remain. A relationship not reported
+    again within the period is deleted. An entity is deleted when
     it has no observations left and has not changed within the period, which
     also removes its relationships and events (ON DELETE CASCADE).
     """
     data_days = DATA_RETENTION_DAYS if data_days is None else data_days
     audit_days = AUDIT_RETENTION_DAYS if audit_days is None else audit_days
     now = _now()
-    counts = {"jobs": 0, "observations": 0, "entities": 0, "audit": 0}
+    counts = {"jobs": 0, "observations": 0, "relationships": 0, "entities": 0, "audit": 0}
     with conn.cursor() as cur:
         if data_days > 0:
             cutoff = now - timedelta(days=data_days)
@@ -324,6 +378,8 @@ def purge_expired(conn, data_days: float | None = None, audit_days: float | None
             counts["jobs"] = cur.rowcount
             cur.execute('DELETE FROM "Observation" WHERE "createdAt" < %s', (cutoff,))
             counts["observations"] = cur.rowcount
+            cur.execute('DELETE FROM "Relationship" WHERE "updatedAt" < %s', (cutoff,))
+            counts["relationships"] = cur.rowcount
             cur.execute('''
                 DELETE FROM "Entity" e
                 WHERE e."updatedAt" < %s
@@ -336,7 +392,8 @@ def purge_expired(conn, data_days: float | None = None, audit_days: float | None
     conn.commit()
     if any(counts.values()):
         print(f"Retention: cleared {counts['jobs']} jobs, deleted {counts['observations']} observations, "
-              f"{counts['entities']} entities and {counts['audit']} audit entries.", flush=True)
+              f"{counts['relationships']} relationships, {counts['entities']} entities and "
+              f"{counts['audit']} audit entries.", flush=True)
     return counts
 
 

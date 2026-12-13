@@ -105,12 +105,25 @@ CREATE TABLE "Observation" (
     id SERIAL PRIMARY KEY,
     "entityId" INTEGER NOT NULL REFERENCES "Entity"(id) ON DELETE CASCADE,
     "sourceId" INTEGER REFERENCES "Source"(id) ON DELETE SET NULL,
+    "jobId" INTEGER REFERENCES "Job"(id) ON DELETE SET NULL,
     timestamp TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     payload JSONB NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX "Observation_entityId_idx" ON "Observation"("entityId");
 CREATE INDEX "Observation_sourceId_idx" ON "Observation"("sourceId");
+CREATE TABLE "Relationship" (
+    id SERIAL PRIMARY KEY,
+    "sourceEntityId" INTEGER NOT NULL REFERENCES "Entity"(id) ON DELETE CASCADE,
+    "targetEntityId" INTEGER NOT NULL REFERENCES "Entity"(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    confidence DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "sourceId" INTEGER REFERENCES "Source"(id) ON DELETE SET NULL,
+    "jobId" INTEGER REFERENCES "Job"(id) ON DELETE SET NULL,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX "Relationship_sourceEntityId_targetEntityId_type_key" ON "Relationship"("sourceEntityId", "targetEntityId", type);
 '''
 
 WANTED_HTML = """
@@ -610,9 +623,83 @@ def test_purge_deletes_old_audit_entries_and_zero_keeps_data(db):
     done = _insert_job(conn, status="FAILED", payload={"value": "x@example.org"}, updated_minutes_ago=400 * DAY)
 
     kept = worker.purge_expired(conn, data_days=0, audit_days=0)
-    assert kept == {"jobs": 0, "observations": 0, "entities": 0, "audit": 0}
+    assert kept == {"jobs": 0, "observations": 0, "relationships": 0, "entities": 0, "audit": 0}
 
     counts = worker.purge_expired(conn, data_days=0, audit_days=730)
     assert counts["audit"] == 1
     assert _rows(conn, 'SELECT action FROM "AuditLog"') == [("job.view_result",)]
     assert _rows(conn, 'SELECT payload FROM "Job" WHERE id = %s', (done,)) == [({"value": "x@example.org"},)]
+
+
+def test_relationships_link_entities_and_create_missing_targets(db, monkeypatch):
+    conn, _ = db
+    reported = [
+        {"entity_type": "Person", "entity_value": "Jane Roe (director of 7700000000)", "confidence": 0.9,
+         "relationships": [{"type": "director of", "target_type": "Company", "target_value": "7700000000",
+                            "confidence": 0.8}]},
+        {"entity_type": "Company", "entity_value": "7700000000", "confidence": 0.99,
+         "relationships": [{"type": "LOCATED_AT", "target_type": "Location", "target_value": "Synthetic street 1"},
+                           {"type": "SELF", "target_type": "Company", "target_value": "7700000000"},
+                           {"type": "", "target_type": "Location", "target_value": "ignored"}]},
+    ]
+    job_id = _run_fake_adapter(conn, monkeypatch, reported)
+    assert _job(conn, job_id)[0] == "COMPLETED"
+    rels = _rows(conn, '''
+        SELECT s.type, s.value, r.type, t.type, t.value, r.confidence, r."jobId", r."sourceId" IS NOT NULL
+        FROM "Relationship" r JOIN "Entity" s ON s.id = r."sourceEntityId" JOIN "Entity" t ON t.id = r."targetEntityId"
+        ORDER BY r.type''')
+    assert rels == [
+        ("Person", "Jane Roe (director of 7700000000)", "DIRECTOR_OF", "Company", "7700000000", 0.8, job_id, True),
+        ("Company", "7700000000", "LOCATED_AT", "Location", "Synthetic street 1", 0.5, job_id, True),
+    ]
+    # The target that was not an observation itself gets one, marked as coming from a relationship.
+    via = _rows(conn, '''SELECT o.payload->>'via', o."jobId" FROM "Observation" o JOIN "Entity" e ON e.id = o."entityId"
+                         WHERE e.type = 'Location' ''')
+    assert via == [("relationship", job_id)]
+    result = _rows(conn, 'SELECT result FROM "Job" WHERE id = %s', (job_id,))[0][0]
+    assert result["relationships"] == 2
+
+    # Reporting the same relationship again updates it instead of adding a row.
+    job2 = _run_fake_adapter(conn, monkeypatch, reported[:1])
+    assert _rows(conn, 'SELECT count(*), max("jobId") FROM "Relationship" WHERE type = %s', ("DIRECTOR_OF",)) == [(1, job2)]
+
+
+def test_values_are_normalised_and_metadata_merged(db, monkeypatch):
+    conn, _ = db
+    _run_fake_adapter(conn, monkeypatch, [
+        {"entity_type": "Email", "entity_value": " Ann@Example.ORG ", "metadata": {"a": 1, "b": 1}},
+        {"entity_type": "Domain", "entity_value": "Example.org.", "metadata": {"x": 1}},
+        {"entity_type": "IPAddress", "entity_value": "2001:DB8:0:0:0:0:0:1"},
+    ])
+    _run_fake_adapter(conn, monkeypatch, [
+        {"entity_type": "Email", "entity_value": "ann@example.org", "metadata": {"b": 2, "c": 3}},
+    ])
+    rows = _rows(conn, 'SELECT type, value, metadata FROM "Entity" ORDER BY type')
+    assert rows == [
+        ("Domain", "example.org", {"x": 1}),
+        ("Email", "ann@example.org", {"a": 1, "b": 2, "c": 3}),
+        ("IPAddress", "2001:db8::1", None),
+    ]
+
+
+def test_observations_record_their_job(db, monkeypatch):
+    conn, _ = db
+    job_id = _run_fake_adapter(conn, monkeypatch, [{"entity_type": "Email", "entity_value": "j@example.org"}])
+    assert _rows(conn, 'SELECT "jobId" FROM "Observation"') == [(job_id,)]
+
+
+def test_purge_deletes_relationships_not_reported_again(db, monkeypatch):
+    conn, _ = db
+    _run_fake_adapter(conn, monkeypatch, [
+        {"entity_type": "Company", "entity_value": "7700000001",
+         "relationships": [{"type": "OWNS", "target_type": "Domain", "target_value": "old.example"},
+                           {"type": "OWNS", "target_type": "Domain", "target_value": "new.example"}]},
+    ])
+    conn.execute('''UPDATE "Relationship" r SET "updatedAt" = %s FROM "Entity" t
+                    WHERE t.id = r."targetEntityId" AND t.value = 'old.example' ''', (_utc(200 * DAY),))
+    conn.commit()
+    counts = worker.purge_expired(conn, data_days=180, audit_days=0)
+    assert counts["relationships"] == 1
+    assert _rows(conn, '''SELECT t.value FROM "Relationship" r JOIN "Entity" t ON t.id = r."targetEntityId"''') == [
+        ("new.example",)
+    ]
