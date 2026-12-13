@@ -101,6 +101,7 @@ immediately with a classified error instead of retrying:
 | `zakupki_check` | INN | Russian IP or `RU_PROXY_URL` (ЕИС: contracts + register of dishonest suppliers) |
 | `kz_goszakup_rnu` | БИН/ИИН (KZ) | network access to goszakup.gov.kz (`KZ_PROXY_URL` if blocked) |
 | `kz_kgd_risk` | БИН/ИИН (KZ) | network access to kgd.gov.kz; КГД's free list exports (false enterprises, inactive, bankrupt, (re)registration invalid) are cached for 24 h in SQLite under `KZ_KGD_CACHE_DIR` (default: system temp; first job downloads them, ~1–2 min); optional `KGD_PORTAL_TOKEN` adds the liquidation check |
+| `cbr_license_registries` | INN | network access to cbr.ru (14 register files, cached in memory for 24 h); `RU_PROXY_URL` if blocked |
 | `cbr_warning_list` | INN | network access to cbr.ru (the ~11 MB list is cached in memory for 12 h); `RU_PROXY_URL` if blocked |
 | `holehe_recon` | email | `holehe` on `PATH` / `MERAGLYM_TOOLS_BIN` |
 | `social_recon` | username | `maigret` and/or `social-analyzer` on `PATH` |
