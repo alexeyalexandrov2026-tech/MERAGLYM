@@ -8,6 +8,7 @@ import { DurableObject } from "cloudflare:workers";
 interface Env {
   JOB_RUNNER: DurableObjectNamespace<JobRunner>;
   DATABASE_URL: string;
+  DATABASE_SCHEMA?: string;
   RU_PROXY_URL?: string;
   DATA_RETENTION_DAYS?: string;
   AUDIT_RETENTION_DAYS?: string;
@@ -33,7 +34,7 @@ export class JobRunner extends DurableObject<Env> {
         DATABASE_URL: this.env.DATABASE_URL,
         WORKER_PURGE: purge ? "1" : "0",
       };
-      for (const key of ["RU_PROXY_URL", "DATA_RETENTION_DAYS", "AUDIT_RETENTION_DAYS"] as const) {
+      for (const key of ["DATABASE_SCHEMA", "RU_PROXY_URL", "DATA_RETENTION_DAYS", "AUDIT_RETENTION_DAYS"] as const) {
         const value = this.env[key];
         if (value) env[key] = value;
       }

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import psycopg
+import psycopg.sql
 from dotenv import load_dotenv
 
 # Load .env from the project root
@@ -38,6 +39,22 @@ def get_database_url() -> str:
         (parts.scheme, parts.netloc, parts.path, new_query, parts.fragment)
     )
 
+def get_schema() -> str | None:
+    """The schema the tables live in: `?schema=` of DATABASE_URL, else DATABASE_SCHEMA."""
+    url = os.environ.get("DATABASE_URL", "")
+    schema = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True)).get("schema")
+    return schema or os.environ.get("DATABASE_SCHEMA") or None
+
+
+def apply_schema(conn) -> None:
+    """Set search_path on an open connection. Poolers such as Supavisor drop the
+    `options` startup parameter, so the URL's search_path alone is not enough."""
+    schema = get_schema()
+    if schema:
+        conn.execute(psycopg.sql.SQL("SET search_path TO {}").format(psycopg.sql.Identifier(schema)))
+        conn.commit()
+
+
 @contextmanager
 def get_db_connection():
     """
@@ -47,6 +64,7 @@ def get_db_connection():
     url = get_database_url()
     # psycopg 3 connection
     with psycopg.connect(url) as conn:
+        apply_schema(conn)
         yield conn
 
 
@@ -56,4 +74,10 @@ def connect():
     ``prepare_threshold=None`` disables server-side prepared statements so the
     connection also works through PgBouncer/Supavisor poolers.
     """
-    return psycopg.connect(get_database_url(), prepare_threshold=None, connect_timeout=15)
+    conn = psycopg.connect(get_database_url(), prepare_threshold=None, connect_timeout=15)
+    try:
+        apply_schema(conn)
+    except Exception:
+        conn.close()
+        raise
+    return conn
