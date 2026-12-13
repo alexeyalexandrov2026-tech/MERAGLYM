@@ -254,6 +254,25 @@ npm run preview:cf   # build and run the Worker locally (needs DATABASE_URL in .
 npm run deploy:cf    # build and deploy manually
 ```
 
+## Cloudflare Containers (job worker)
+
+`workers/job-runner` runs the Python worker image (`python/Dockerfile`) on
+Cloudflare Containers. A cron trigger fires every minute; one container runs
+`python -m meraglym.etl.worker --once`, which reaps lost jobs, runs every job
+that is runnable now and exits. The pass at minute 0 (UTC) also purges expired
+data. A job therefore starts up to a minute after it is queued.
+
+The `Deploy job runner` workflow deploys it on pushes to `main` that touch
+`python/` or `workers/job-runner/` (building the image needs Docker). It needs
+the repository secrets `CLOUDFLARE_API_TOKEN` (Workers Scripts and Containers:
+Edit) and `CLOUDFLARE_ACCOUNT_ID`, and is skipped without them. Set the Worker
+secrets once:
+
+```bash
+npx wrangler secret put DATABASE_URL -c workers/job-runner/wrangler.jsonc
+npx wrangler secret put RU_PROXY_URL -c workers/job-runner/wrangler.jsonc   # optional
+```
+
 ## Windows desktop app
 
 The desktop build wraps the Next.js standalone server in Electron and ships an
