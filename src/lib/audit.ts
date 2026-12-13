@@ -18,6 +18,9 @@ export type AuditAction =
   | "case.reopen"
   | "user.update"
   | "entity.delete"
+  | "entity.search"
+  | "entity.view"
+  | "entity.graph"
   | "catalog.refresh";
 
 export type AuditEntry = {
