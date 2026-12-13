@@ -100,7 +100,7 @@ immediately with a classified error instead of retrying:
 | `rfsd_financials`, `sudrf_courts`, `mvd_wanted` | INN / name | Russian IP or `RU_PROXY_URL` |
 | `zakupki_check` | INN | Russian IP or `RU_PROXY_URL` (ЕИС: contracts + register of dishonest suppliers) |
 | `kz_goszakup_rnu` | БИН/ИИН (KZ) | network access to goszakup.gov.kz (`KZ_PROXY_URL` if blocked) |
-| `kz_kgd_risk` | БИН/ИИН (KZ) | `KGD_PORTAL_TOKEN` (КГД issues it on request: portal.kgd.gov.kz → API сервисы); `KGD_PORTAL_HOST` optional |
+| `kz_kgd_risk` | БИН/ИИН (KZ) | `KGD_PORTAL_TOKEN` (КГД issues it on request: kgd.gov.kz → API сервисы); `KGD_PORTAL_HOST` optional |
 | `cbr_warning_list` | INN | network access to cbr.ru (the ~11 MB list is cached in memory for 12 h); `RU_PROXY_URL` if blocked |
 | `holehe_recon` | email | `holehe` on `PATH` / `MERAGLYM_TOOLS_BIN` |
 | `social_recon` | username | `maigret` and/or `social-analyzer` on `PATH` |

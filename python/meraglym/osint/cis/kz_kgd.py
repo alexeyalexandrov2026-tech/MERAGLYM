@@ -5,7 +5,7 @@ from meraglym.osint import BaseAdapter, registry
 from meraglym.osint._util import credential_error, service_error
 from meraglym.osint.cis._kz import kz_http_client, require_bin_iin
 
-DEFAULT_HOST = "https://portal.kgd.gov.kz"
+DEFAULT_HOST = "https://kgd.gov.kz"  # moved from portal.kgd.gov.kz in Nov 2026
 UNRELIABLE_PATH = "/services/isnaportal/public/taxpayer-data/search"
 LIQUIDATED_PATH = "/services/isnaportalsync/public/find-liquidated-taxpayer"
 
@@ -59,7 +59,7 @@ class KzKgdRiskAdapter(BaseAdapter):
     each with the order and inspection act. The liquidation service shows whether
     the taxpayer is being wound up and since when.
 
-    КГД issues the API token on request (portal.kgd.gov.kz -> API сервисы ->
+    КГД issues the API token on request (kgd.gov.kz -> API сервисы ->
     "Создать обращение"); set it as KGD_PORTAL_TOKEN. KGD_PORTAL_HOST overrides
     the portal host. Directors' ИИН and РНН from the response are not kept.
     """
@@ -71,7 +71,7 @@ class KzKgdRiskAdapter(BaseAdapter):
         code = require_bin_iin(payload)
         token = os.environ.get("KGD_PORTAL_TOKEN")
         if not token:
-            raise credential_error("set KGD_PORTAL_TOKEN (КГД API token: portal.kgd.gov.kz -> API сервисы).")
+            raise credential_error("set KGD_PORTAL_TOKEN (КГД API token: kgd.gov.kz -> API сервисы).")
         host = (os.environ.get("KGD_PORTAL_HOST") or DEFAULT_HOST).rstrip("/")
         headers = {"X-Portal-Token": token, "Accept": "application/json"}
         try:
