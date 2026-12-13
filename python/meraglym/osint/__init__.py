@@ -9,11 +9,11 @@ from .general import *
 ALL_ADAPTER_IDENTIFIERS = (
     # CIS / Russian registries
     "egrul_registry", "rfsd_financials", "efrsb_bankruptcy", "fns_tax", "fssp_check",
-    "kad_arbitr", "sudrf_courts", "mvd_wanted",
+    "kad_arbitr", "sudrf_courts", "mvd_wanted", "cbr_warning_list", "zakupki_check",
     # Global
     "stix_ingest", "email_recon", "holehe_recon", "social_recon", "geospatial_mapper",
     "metadata_extractor", "crypto_recon", "camera_recon", "darkweb_mapper",
-    "spiderfoot_meta", "opencti_connector",
+    "spiderfoot_meta", "opencti_connector", "domain_recon", "typosquat_check",
 )
 
 __all__ = ["ALL_ADAPTER_IDENTIFIERS", "AdapterRegistry", "BaseAdapter", "registry"]
