@@ -46,6 +46,14 @@ _ALL_REMOVED = {"list_unlicensing"}
 _cache: dict[str, dict[str, Any]] = {}
 
 
+def _normalize_inn(text: str) -> str:
+    """An INN stored as a number loses its leading zero (regions 01-09) and may gain ".0"."""
+    text = text.removesuffix(".0")
+    if re.fullmatch(r"\d{9}|\d{11}", text):
+        return "0" + text
+    return text
+
+
 def parse_registry(path: str, name: str) -> dict[str, list[dict[str, Any]]]:
     """INN -> records of one registry file, reading every sheet.
 
@@ -63,7 +71,7 @@ def parse_registry(path: str, name: str) -> dict[str, list[dict[str, Any]]]:
                 inn_cols[sheet] = col
                 headers[sheet] = {c: t for c, t in row.items() if t and c != col and not _DROP_HEADER_RE.search(t)}
             continue
-        inn = row.get(inn_cols[sheet], "")
+        inn = _normalize_inn(row.get(inn_cols[sheet], ""))
         if not re.fullmatch(r"\d{10}|\d{12}", inn):
             continue
         fields = {title: row[c][:MAX_VALUE] for c, title in headers[sheet].items() if row.get(c)}
