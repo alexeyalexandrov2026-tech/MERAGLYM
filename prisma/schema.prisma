@@ -32,6 +32,9 @@ model Node {
   createdAt      DateTime @default(now())
 
   @@index([parentId])
+  // Trigram indexes for ILIKE search over a large catalogue (needs pg_trgm).
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Node_name_trgm_idx")
+  @@index([description(ops: raw("gin_trgm_ops"))], type: Gin, map: "Node_description_trgm_idx")
 }
 
 model Job {

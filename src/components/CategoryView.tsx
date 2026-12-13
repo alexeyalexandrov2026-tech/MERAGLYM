@@ -8,6 +8,9 @@ import { isFree } from "@/lib/pricing";
 import { categoryBlurb, categoryIcon } from "@/lib/categoryInfo";
 import ToolBadges from "./ToolBadges";
 
+/** Cards drawn at once in a category; "show more" adds another page. */
+const PAGE_SIZE = 100;
+
 interface CategoryViewProps {
   category: { id: number; name: string; key: string };
   onBack: () => void;
@@ -65,6 +68,11 @@ export default function CategoryView({ category, onBack }: CategoryViewProps) {
       (!liveOnly || n.status === "live") &&
       (!noSignup || !n.registration),
   );
+  // Large categories are drawn PAGE_SIZE cards at a time; a new filter or
+  // sub-category starts again from the first page.
+  const viewKey = `${requestKey}:${sub}:${freeOnly}:${liveOnly}:${noSignup}`;
+  const [page, setPage] = useState<{ key: string; count: number }>({ key: viewKey, count: PAGE_SIZE });
+  const shown = page.key === viewKey ? page.count : PAGE_SIZE;
 
   return (
     <div className="category-view">
@@ -111,11 +119,20 @@ export default function CategoryView({ category, onBack }: CategoryViewProps) {
       ) : visible.length === 0 ? (
         <div className="muted-mono">{t("categoryView.noTools")}</div>
       ) : (
-        <div className="tool-grid">
-          {visible.map((n) => (
-            <ToolCard key={n.id} node={n} section={sub === null ? folderName(inSub(n)) : null} />
-          ))}
-        </div>
+        <>
+          <div className="tool-grid">
+            {visible.slice(0, shown).map((n) => (
+              <ToolCard key={n.id} node={n} section={sub === null ? folderName(inSub(n)) : null} />
+            ))}
+          </div>
+          {visible.length > shown && (
+            <div style={{ display: "flex", justifyContent: "center", marginTop: "20px" }}>
+              <button type="button" className="tool-open" onClick={() => setPage({ key: viewKey, count: shown + PAGE_SIZE })}>
+                {t("categoryView.showMore").replace("{n}", String(Math.min(PAGE_SIZE, visible.length - shown)))}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

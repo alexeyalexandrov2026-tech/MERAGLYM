@@ -96,8 +96,11 @@ export async function getCatalogOverview(prisma: PrismaClient, locale: Locale): 
 
 /** Maximum depth walked below a category (the bundled tree is 5 deep). */
 const MAX_DEPTH = 10;
-/** Most nodes returned for one category (the largest bundled one has 164). */
-export const MAX_DESCENDANTS = 500;
+/**
+ * Most nodes returned for one category. Imported tool lists make categories of
+ * thousands; the category view renders them in pages (see CategoryView).
+ */
+export const MAX_DESCENDANTS = 5000;
 
 /**
  * Every node below `ancestorId` (folders and tools), localized, at most
