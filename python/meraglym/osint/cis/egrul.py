@@ -6,7 +6,11 @@ from meraglym.osint.cis._atomno import call, import_client, to_dict
 
 
 class EgrulAdapter(BaseAdapter):
-    """EGRUL/EGRIP (egrul.nalog.ru) company/entrepreneur lookup by INN or OGRN."""
+    """EGRUL/EGRIP (egrul.nalog.ru) company/entrepreneur lookup by INN or OGRN.
+
+    A company comes with its registered address (REGISTERED_AT) and, for a legal
+    entity, its head as a Person (DIRECTOR_OF the company).
+    """
     identifier = "egrul_registry"
     region = "RU"
     version = "2.0.0"
@@ -22,16 +26,39 @@ class EgrulAdapter(BaseAdapter):
         else:
             value = require_inn({"value": value})
             hits = await call("egrul.nalog.ru", "egrul", "EgrulClient", "search_by_inn", value)
-        return [
-            {
+        observations: list[dict[str, Any]] = []
+        for h in hits or []:
+            inn = h.inn or value
+            company: dict[str, Any] = {
                 "entity_type": "Company",
-                "entity_value": h.inn or value,
+                "entity_value": inn,
                 "metadata": {"source": "egrul.nalog.ru", **to_dict(h)},
                 "confidence": 0.99,
                 "reliability": 0.95,
             }
-            for h in hits or []
-        ]
+            address = (getattr(h, "address", None) or "").strip()
+            if address:
+                company["relationships"] = [
+                    {"type": "REGISTERED_AT", "target_type": "Location", "target_value": address, "confidence": 0.95}
+                ]
+            observations.append(company)
+            director = (getattr(h, "director_name", None) or "").strip()
+            # An entrepreneur (ИП) is the person themselves; only a legal entity
+            # has a separate head. The value names the company so two namesakes
+            # heading different companies stay two people (see AGENTS.md).
+            if director and not getattr(h, "is_individual", False):
+                observations.append({
+                    "entity_type": "Person",
+                    "entity_value": f"{director} (руководитель, ИНН {inn})",
+                    "metadata": {"source": "egrul.nalog.ru", "name": director,
+                                 "position": getattr(h, "director_position", None), "company_inn": inn},
+                    "confidence": 0.95,
+                    "reliability": 0.95,
+                    "relationships": [
+                        {"type": "DIRECTOR_OF", "target_type": "Company", "target_value": inn, "confidence": 0.95}
+                    ],
+                })
+        return observations
 
 
 registry.register(EgrulAdapter)

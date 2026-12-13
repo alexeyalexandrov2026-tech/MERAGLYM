@@ -70,7 +70,7 @@ const STATUS_COLORS: Record<string, string> = {
 const statusColor = (status: string) => STATUS_COLORS[status] ?? "var(--text-secondary)";
 const canRun = (session: SessionInfo | null) => session?.actor?.role === "ANALYST" || session?.actor?.role === "ADMIN";
 
-export default function JobsPanel() {
+export default function JobsPanel({ onOpenEntity }: { onOpenEntity?: (id: number) => void }) {
   const { t, locale } = useI18n();
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [list, setList] = useState<JobList>({ counts: {}, jobs: null });
@@ -391,6 +391,24 @@ export default function JobsPanel() {
                           >
                             {JSON.stringify(summary.observations, null, 2)}
                           </pre>
+                          {onOpenEntity && (
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
+                              {summary.observations
+                                .map((o) => o as { resolved_entity_id?: unknown; entity_type?: unknown; entity_value?: unknown })
+                                .filter((o) => typeof o.resolved_entity_id === "number")
+                                .slice(0, 50)
+                                .map((o) => (
+                                  <button
+                                    key={String(o.resolved_entity_id)}
+                                    type="button"
+                                    onClick={() => onOpenEntity(o.resolved_entity_id as number)}
+                                    style={{ ...buttonStyle, padding: "2px 6px", fontSize: "11px" }}
+                                  >
+                                    {t("entities.openCard")}: [{String(o.entity_type)}] {String(o.entity_value).slice(0, 40)}
+                                  </button>
+                                ))}
+                            </div>
+                          )}
                         </>
                       )}
                     </div>

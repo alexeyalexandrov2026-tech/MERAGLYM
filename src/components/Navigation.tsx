@@ -14,6 +14,7 @@ export default function Navigation({ currentView, onViewChange }: NavigationProp
     { id: "osint", label: t("nav.osint") },
     { id: "search", label: t("nav.search") },
     { id: "jobs", label: t("nav.jobs") },
+    { id: "entities", label: t("nav.entities") },
   ];
 
   return (

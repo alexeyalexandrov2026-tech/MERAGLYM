@@ -1,5 +1,11 @@
 import json
 
+from meraglym.intelligence.normalize import (
+    normalize_relationship_type,
+    normalize_type,
+    normalize_value,
+)
+
 # Used when an adapter does not say how sure it is: "unknown", not "certain".
 DEFAULT_CONFIDENCE = 0.5
 DEFAULT_RELIABILITY = 0.5
@@ -113,7 +119,13 @@ class EntityResolutionEngine:
         An entity's confidence and reliability are the highest any observation
         has reported; each observation's own values are kept in "Observation".
         A missing value counts as DEFAULT_CONFIDENCE / DEFAULT_RELIABILITY.
+
+        ``value`` is normalised first (see normalize.py). New metadata is
+        merged into the stored metadata, its keys replacing the old ones.
         """
+        entity_type = normalize_type(entity_type)
+        value = normalize_value(entity_type, value)
+        meta_json = json.dumps(metadata, default=str) if metadata else None
         confidence = DEFAULT_CONFIDENCE if confidence is None else confidence
         reliability = DEFAULT_RELIABILITY if reliability is None else reliability
         entity_id, resolved = self.resolve_entity(entity_type, value, aliases)
@@ -121,11 +133,17 @@ class EntityResolutionEngine:
             with self.conn.cursor() as cur:
                 cur.execute('''
                     UPDATE "Entity"
-                    SET confidence = GREATEST(confidence, %s),
-                        reliability = GREATEST(reliability, %s),
+                    SET confidence = GREATEST(confidence, %(c)s),
+                        reliability = GREATEST(reliability, %(r)s),
+                        metadata = CASE
+                            WHEN %(m)s::jsonb IS NULL THEN metadata
+                            WHEN jsonb_typeof(metadata) = 'object' AND jsonb_typeof(%(m)s::jsonb) = 'object'
+                                THEN metadata || %(m)s::jsonb
+                            ELSE %(m)s::jsonb
+                        END,
                         "updatedAt" = NOW()
-                    WHERE id = %s AND (confidence < %s OR reliability < %s)
-                ''', (confidence, reliability, entity_id, confidence, reliability))
+                    WHERE id = %(id)s AND (confidence < %(c)s OR reliability < %(r)s OR %(m)s::jsonb IS NOT NULL)
+                ''', {"c": confidence, "r": reliability, "m": meta_json, "id": entity_id})
             self._commit()
             return entity_id
 
@@ -137,12 +155,18 @@ class EntityResolutionEngine:
                 ON CONFLICT (type, value) DO UPDATE SET
                     confidence = GREATEST("Entity".confidence, EXCLUDED.confidence),
                     reliability = GREATEST("Entity".reliability, EXCLUDED.reliability),
+                    metadata = CASE
+                        WHEN EXCLUDED.metadata IS NULL THEN "Entity".metadata
+                        WHEN jsonb_typeof("Entity".metadata) = 'object' AND jsonb_typeof(EXCLUDED.metadata) = 'object'
+                            THEN "Entity".metadata || EXCLUDED.metadata
+                        ELSE EXCLUDED.metadata
+                    END,
                     "updatedAt" = NOW()
                 RETURNING id
             ''', (
                 entity_type,
                 value,
-                json.dumps(metadata) if metadata else None,
+                meta_json,
                 confidence,
                 reliability,
                 json.dumps(aliases) if aliases else None
@@ -168,13 +192,53 @@ class EntityResolutionEngine:
         return source_id
 
     def record_observation(self, entity_id: int, source_id: int | None, payload: dict) -> int:
-        """Store one sighting of an entity: which source saw it, when, and what it reported."""
+        """Store one sighting of an entity: which source saw it, when, and what it reported.
+
+        ``payload["job_id"]``, when present, is also stored in "jobId", which
+        decides whose results the observation belongs to.
+        """
+        job_id = payload.get("job_id")
         with self.conn.cursor() as cur:
             cur.execute('''
-                INSERT INTO "Observation" ("entityId", "sourceId", timestamp, payload, "createdAt")
-                VALUES (%s, %s, NOW(), %s, NOW())
+                INSERT INTO "Observation" ("entityId", "sourceId", "jobId", timestamp, payload, "createdAt")
+                VALUES (%s, %s, %s, NOW(), %s, NOW())
                 RETURNING id
-            ''', (entity_id, source_id, json.dumps(payload, default=str)))
+            ''', (entity_id, source_id, job_id if isinstance(job_id, int) else None, json.dumps(payload, default=str)))
             observation_id = cur.fetchone()[0]
         self._commit()
         return observation_id
+
+    def link(
+        self,
+        source_entity_id: int,
+        target_entity_id: int,
+        rel_type: str,
+        confidence: float | None = None,
+        source_id: int | None = None,
+        job_id: int | None = None,
+    ) -> int | None:
+        """Record that one entity relates to another, e.g. Person DIRECTOR_OF Company.
+
+        Upserts on (source, target, type): the stored confidence is the highest
+        reported, and the source and job are those of the latest report.
+        Returns the relationship id, or None for a self-link or an empty type.
+        """
+        rel_type = normalize_relationship_type(rel_type)
+        if not rel_type or source_entity_id == target_entity_id:
+            return None
+        confidence = DEFAULT_CONFIDENCE if confidence is None else confidence
+        with self.conn.cursor() as cur:
+            cur.execute('''
+                INSERT INTO "Relationship"
+                    ("sourceEntityId", "targetEntityId", type, confidence, "sourceId", "jobId", "createdAt", "updatedAt")
+                VALUES (%s, %s, %s, %s, %s, %s, NOW(), NOW())
+                ON CONFLICT ("sourceEntityId", "targetEntityId", type) DO UPDATE SET
+                    confidence = GREATEST("Relationship".confidence, EXCLUDED.confidence),
+                    "sourceId" = COALESCE(EXCLUDED."sourceId", "Relationship"."sourceId"),
+                    "jobId" = COALESCE(EXCLUDED."jobId", "Relationship"."jobId"),
+                    "updatedAt" = NOW()
+                RETURNING id
+            ''', (source_entity_id, target_entity_id, rel_type, confidence, source_id, job_id))
+            rel_id = cur.fetchone()[0]
+        self._commit()
+        return rel_id

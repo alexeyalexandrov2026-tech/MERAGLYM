@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from meraglym.osint import BaseAdapter, registry
@@ -29,6 +30,30 @@ SCO_TYPES = {
     "file": "File",
 }
 SKIP_TYPES = {"relationship", "sighting", "marking-definition", "bundle", "extension-definition", "language-content"}
+
+# An indicator whose pattern is one equality on an observable's value, e.g.
+# "[ipv4-addr:value = '1.2.3.4']", is linked to that observable (BASED_ON, the
+# STIX term for an indicator derived from an observable).
+_SIMPLE_PATTERN = re.compile(
+    r"^\[\s*(ipv4-addr|ipv6-addr|domain-name|url|email-addr):value\s*=\s*'((?:[^'\\]|\\.)*)'\s*\]$"
+)
+
+
+def _pattern_target(pattern: Any) -> tuple[str, str] | None:
+    if not isinstance(pattern, str):
+        return None
+    match = _SIMPLE_PATTERN.match(pattern.strip())
+    if not match:
+        return None
+    value = re.sub(r"\\(.)", r"\1", match.group(2)).strip()
+    return (SCO_TYPES[match.group(1)], value) if value else None
+
+
+def _stix_confidence(value: Any) -> float | None:
+    """STIX confidence is 0-100; MERAGLYM uses 0-1."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return max(0.0, min(1.0, value / 100))
 
 
 def _sdo_value(obj: dict[str, Any]) -> str | None:
@@ -67,8 +92,10 @@ class StixAdapter(BaseAdapter):
 
     Maps SDOs (threat actors, intrusion sets, malware, tools, attack patterns,
     vulnerabilities, indicators, ...) and SCOs (IPs, domains, URLs, emails,
-    files, ASNs) into MERAGLYM observations. Relationships are attached to the
-    source object's metadata. Unknown/unsupported types are counted, not fatal.
+    files, ASNs) into MERAGLYM observations. STIX relationships between mapped
+    objects become relationships of the source observation; an indicator with
+    a simple equality pattern is linked to the observable it names.
+    Unknown/unsupported types are counted, not fatal.
     """
     identifier = "stix_ingest"
     region = "GLOBAL"
@@ -132,9 +159,17 @@ class StixAdapter(BaseAdapter):
         index = {o["metadata"].get("stix_id"): o for o in observations}
         for rel in relationships:
             src, tgt = index.get(rel.get("source_ref")), by_id.get(rel.get("target_ref"))
-            if src and tgt:
-                src["metadata"].setdefault("relationships", []).append(
-                    {"type": rel.get("relationship_type"), "target_type": tgt[0], "target": tgt[1]}
+            if src and tgt and isinstance(rel.get("relationship_type"), str) and rel["relationship_type"].strip():
+                link = {"type": rel["relationship_type"], "target_type": tgt[0], "target_value": tgt[1]}
+                confidence = _stix_confidence(rel.get("confidence"))
+                if confidence is not None:
+                    link["confidence"] = confidence
+                src.setdefault("relationships", []).append(link)
+        for o in observations:
+            target = _pattern_target(o["metadata"].get("pattern")) if o["entity_type"] == "Indicator" else None
+            if target:
+                o.setdefault("relationships", []).append(
+                    {"type": "BASED_ON", "target_type": target[0], "target_value": target[1], "confidence": 0.9}
                 )
         if skipped and observations:
             observations[0]["metadata"]["stix_skipped"] = skipped
