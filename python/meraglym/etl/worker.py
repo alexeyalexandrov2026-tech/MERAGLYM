@@ -353,6 +353,66 @@ def reap_stale_jobs(conn, stale_after: float | None = None) -> int:
     return len(reaped)
 
 
+# The catalogue (data/catalog/catalog.json) is rebuilt every Monday at 01:00
+# UTC by .github/workflows/catalog-refresh.yml and published to CATALOG_URL.
+# From Monday 06:00 UTC on, the first pass that finds no ingest of that URL
+# since then queues one, so a pass that is busy or missed only delays it.
+CATALOG_REFRESH_WEEKDAY = 0  # Monday
+CATALOG_REFRESH_HOUR = 6  # UTC
+
+
+def catalog_refresh_anchor(now: datetime) -> datetime:
+    """The most recent Monday 06:00 UTC at or before `now`."""
+    now = now.astimezone(UTC)
+    start = now.replace(hour=CATALOG_REFRESH_HOUR, minute=0, second=0, microsecond=0)
+    start -= timedelta(days=(start.weekday() - CATALOG_REFRESH_WEEKDAY) % 7)
+    if start > now:
+        start -= timedelta(days=7)
+    return start
+
+
+def _url_reachable(url: str) -> bool:
+    import httpx
+
+    try:
+        return httpx.head(url, timeout=20.0, follow_redirects=True).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def enqueue_catalog_refresh(
+    conn,
+    url: str,
+    now: datetime | None = None,
+    reachable: Callable[[str], bool] = _url_reachable,
+) -> bool:
+    """Queue this week's catalogue ingest unless one was queued since the anchor.
+
+    Nothing is queued while the published file is unreachable (before the first
+    refresh run, or if it was deleted). Returns whether a job was queued.
+    """
+    now = now or _now()
+    anchor = catalog_refresh_anchor(now)
+    with conn.cursor() as cur:
+        cur.execute(
+            'SELECT 1 FROM "Job" WHERE type = %s AND payload->>%s = %s AND "createdAt" >= %s LIMIT 1',
+            ("ingest_arf", "file_path", url, anchor),
+        )
+        if cur.fetchone():
+            return False
+    if not reachable(url):
+        print(f"Catalogue refresh skipped: {url} is not reachable.", flush=True)
+        return False
+    with conn.cursor() as cur:
+        cur.execute(
+            'INSERT INTO "Job" (type, status, payload, "createdAt", "updatedAt") VALUES (%s, %s, %s::jsonb, %s, %s)',
+            ("ingest_arf", "PENDING", json.dumps({"file_path": url}), now, now),
+        )
+    conn.commit()
+    print(f"Catalogue refresh queued: {url}", flush=True)
+    return True
+
+
 def purge_expired(conn, data_days: float | None = None, audit_days: float | None = None) -> dict:
     """Delete personal data past its retention period. Returns counts per kind.
 
@@ -472,7 +532,8 @@ def poll_jobs():
 
 def run_until_idle(purge: bool = False) -> int:
     """One pass for a scheduled run (Cloudflare Containers, cron): reap lost jobs,
-    optionally purge expired data, run every job that is runnable now, then return
+    optionally purge expired data, queue the weekly catalogue ingest when
+    CATALOG_URL is set and it is due, run every job that is runnable now, then return
     how many ran. RETRY jobs whose backoff has not elapsed wait for the next pass.
     Database errors propagate, so the process exits non-zero and the run is logged."""
     conn = connect()
@@ -480,6 +541,9 @@ def run_until_idle(purge: bool = False) -> int:
         reap_stale_jobs(conn)
         if purge:
             purge_expired(conn)
+        catalog_url = os.environ.get("CATALOG_URL")
+        if catalog_url:
+            enqueue_catalog_refresh(conn, catalog_url)
         ran = 0
         while claim_and_process(conn, heartbeat_connect=connect):
             ran += 1

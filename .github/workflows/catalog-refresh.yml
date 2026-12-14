@@ -1,0 +1,85 @@
+name: Catalog refresh
+
+# Rebuilds the tool catalogue (data/catalog/catalog.json, see scripts/catalog)
+# from the current awesome lists, GitHub stars and activity, winget manifests
+# and package registries, and publishes it to the `catalog-data` branch. The
+# job runner ingests that file from Monday 06:00 UTC (CATALOG_URL in
+# workers/job-runner/wrangler.jsonc). main is not touched.
+on:
+  schedule:
+    - cron: "0 1 * * 1" # Monday 01:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: catalog-refresh
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      W: ${{ github.workspace }}/../catalog-work
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+      PUBLISHED: https://raw.githubusercontent.com/${{ github.repository }}/catalog-data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the awesome lists
+        run: |
+          mkdir -p "$W"
+          python3 -I scripts/catalog/fetch_lists.py "$W/awesome"
+          python3 -I scripts/catalog/parse_lists.py "$W/awesome" "$W/raw.jsonl"
+          python3 -I scripts/catalog/build_catalog.py urls "$W"
+
+      - name: GitHub stars and activity
+        run: |
+          python3 -I scripts/catalog/github_meta.py "$W/raw.jsonl" "$W/github_meta.json"
+          python3 -I scripts/catalog/github_meta.py "$W/extra.jsonl" "$W/github_meta.json"
+
+      - name: winget manifests
+        run: |
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/microsoft/winget-pkgs "$W/winget-pkgs"
+          git -C "$W/winget-pkgs" sparse-checkout set --no-cone '/manifests/**/*.locale.en-US.yaml'
+          git -C "$W/winget-pkgs" checkout
+          python3 -I scripts/catalog/winget_index.py "$W/winget-pkgs" "$W/winget.json"
+
+      - name: Package registries
+        # Repositories checked in earlier runs are skipped (crates.io allows one
+        # request a second), so only new ones are looked up.
+        run: |
+          curl -fsSL "$PUBLISHED/registry.json" -o "$W/registry.json" || echo '{}' > "$W/registry.json"
+          python3 -I scripts/catalog/registry_match.py "$W/github_meta.json" "$W/registry.json"
+
+      - name: Build the catalogue
+        run: |
+          python3 -I scripts/catalog/build_catalog.py build "$W"
+          # Refuse to publish a catalogue that lost most of its tools (lists
+          # unreachable, API limits): the previous one stays in place.
+          python3 -I - <<'PY'
+          import json, sys
+          tree = json.load(open("data/catalog/catalog.json", encoding="utf-8"))
+          count = 0
+          stack = [tree]
+          while stack:
+              node = stack.pop()
+              count += node.get("type") == "url"
+              stack.extend(node.get("children") or [])
+          print(f"tools: {count}")
+          sys.exit(0 if count >= 20000 else 1)
+          PY
+
+      - name: Publish to the catalog-data branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git worktree add --orphan -b catalog-data "$W/publish"
+          cp data/catalog/catalog.json "$W/registry.json" "$W/publish/"
+          cd "$W/publish"
+          git add catalog.json registry.json
+          git commit -q -m "Catalogue built $(date -u +%F) from ${GITHUB_SHA::7}"
+          git push --force origin catalog-data

@@ -365,7 +365,8 @@ Rebuild it with the scripts in `scripts/catalog/` (Python 3.11+, stdlib only;
 `gh` signed in for the GitHub API). `W` is any work folder:
 
 ```bash
-python -I scripts/catalog/parse_lists.py <readmes> $W/raw.jsonl          # README files named <owner>_<repo>.md
+python -I scripts/catalog/fetch_lists.py $W/awesome                     # README of every list in LISTS (GITHUB_TOKEN helps)
+python -I scripts/catalog/parse_lists.py $W/awesome $W/raw.jsonl
 python -I scripts/catalog/build_catalog.py urls $W                      # GitHub URLs already in the tree
 python -I scripts/catalog/github_meta.py $W/raw.jsonl $W/github_meta.json
 python -I scripts/catalog/github_meta.py $W/extra.jsonl $W/github_meta.json
@@ -386,6 +387,16 @@ GitHub URL of `data/catalog/catalog.json`) or locally with
 `python -m meraglym.etl.ingest_arf --file data/catalog/catalog.json`. The
 desktop seed database is built from it. Ingesting the plain OSINT Framework
 tree later keeps the install fields and ratings.
+
+**Weekly refresh.** `.github/workflows/catalog-refresh.yml` runs these steps
+every Monday at 01:00 UTC (or on demand) and publishes `catalog.json` and the
+registry matches to the `catalog-data` branch, never to `main`; it refuses to
+publish a catalogue with fewer than 20,000 tools. The job runner has
+`CATALOG_URL` pointing at that file: from Monday 06:00 UTC, the first worker
+pass that finds no ingest of it since then queues one (only if the file is
+reachable). New tools appear and stars, activity and archived flags update;
+tools dropped from a list stay until removed by hand. Remove `CATALOG_URL`
+from `workers/job-runner/wrangler.jsonc` to stop the weekly ingest.
 
 ## OSINT jobs (web UI + API)
 

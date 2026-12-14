@@ -709,3 +709,17 @@ def test_purge_deletes_relationships_not_reported_again(db, monkeypatch):
     assert _rows(conn, '''SELECT t.value FROM "Relationship" r JOIN "Entity" t ON t.id = r."targetEntityId"''') == [
         ("new.example",)
     ]
+
+
+def test_catalog_refresh_is_queued_once_per_week(db):
+    conn, _ = db
+    url = "https://example.org/catalog.json"
+    monday = datetime(2026, 12, 14, 7, 0, tzinfo=UTC)
+    # The file is not published yet: nothing is queued.
+    assert not worker.enqueue_catalog_refresh(conn, url, now=monday, reachable=lambda u: False)
+    assert worker.enqueue_catalog_refresh(conn, url, now=monday, reachable=lambda u: True)
+    rows = _rows(conn, 'SELECT type, status, payload FROM "Job"')
+    assert rows == [("ingest_arf", "PENDING", {"file_path": url})]
+    # Later the same week: already queued.
+    later = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    assert not worker.enqueue_catalog_refresh(conn, url, now=later, reachable=lambda u: True)

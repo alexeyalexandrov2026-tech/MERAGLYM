@@ -13,7 +13,10 @@
   "workers_dev": false,
   // The tables live in this schema; the worker sets search_path to it.
   "vars": {
-    "DATABASE_SCHEMA": "meraglym"
+    "DATABASE_SCHEMA": "meraglym",
+    // Rebuilt weekly by .github/workflows/catalog-refresh.yml; ingested from
+    // Monday 06:00 UTC (python/meraglym/etl/worker.py). Remove to stop it.
+    "CATALOG_URL": "https://raw.githubusercontent.com/alexeyalexandrov2026-tech/MERAGLYM/catalog-data/catalog.json"
   },
   "triggers": {
     "crons": ["* * * * *"]
