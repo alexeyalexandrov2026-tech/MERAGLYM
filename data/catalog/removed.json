@@ -10,22 +10,12 @@
   "checked": "2026-12-14"
  },
  {
-  "url": "https://api.github.com/users/%3Cusername%3E/events/public",
-  "reason": "страница удалена (HTTP 404)",
-  "checked": "2026-12-14"
- },
- {
   "url": "https://apk.online/",
   "reason": "домен не существует (DNS)",
   "checked": "2026-12-14"
  },
  {
   "url": "https://archive.recapthelaw.org/",
-  "reason": "домен не существует (DNS)",
-  "checked": "2026-12-14"
- },
- {
-  "url": "https://ask.fm/%3Cusername%3E",
   "reason": "домен не существует (DNS)",
   "checked": "2026-12-14"
  },
@@ -332,11 +322,6 @@
  {
   "url": "https://www.emporis.com/",
   "reason": "сервер не принимает соединения",
-  "checked": "2026-12-14"
- },
- {
-  "url": "https://www.facebook.com/photo.php?fbid=PHOTO-ID-HERE",
-  "reason": "страница удалена (HTTP 404)",
   "checked": "2026-12-14"
  },
  {
