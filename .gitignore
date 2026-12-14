@@ -59,3 +59,5 @@ next-env.d.ts
 /staging_archives/
 /python/reports/
 /python/*_out.txt
+
+__pycache__/

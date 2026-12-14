@@ -351,6 +351,42 @@ npm run i18n:ru -- merge todo.tsv done.tsv
 
 `npm test` fails while any catalogue string lacks a translation.
 
+## Tool catalog (imported lists)
+
+`data/catalog/catalog.json` is the full catalog: the OSINT Framework tree
+(`public/arf.json`) plus ~26k tools from 46 awesome lists and the curated
+CIS/OSINT catalog (`data/sources/cis-osint-71.md`). Every tool carries a short
+description, a 1-3 step instruction and a PowerShell command; GitHub projects
+also carry stars, last activity and an archived flag. Archived projects and
+projects with no activity for 3 years are hidden in a category unless the
+reader ticks "show archived and abandoned".
+
+Rebuild it with the scripts in `scripts/catalog/` (Python 3.11+, stdlib only;
+`gh` signed in for the GitHub API). `W` is any work folder:
+
+```bash
+python -I scripts/catalog/parse_lists.py <readmes> $W/raw.jsonl          # README files named <owner>_<repo>.md
+python -I scripts/catalog/build_catalog.py urls $W                      # GitHub URLs already in the tree
+python -I scripts/catalog/github_meta.py $W/raw.jsonl $W/github_meta.json
+python -I scripts/catalog/github_meta.py $W/extra.jsonl $W/github_meta.json
+python -I scripts/catalog/registry_match.py $W/github_meta.json $W/registry.json
+python -I scripts/catalog/winget_index.py <winget-pkgs checkout> $W/winget.json
+python -I scripts/catalog/build_catalog.py build $W
+```
+
+The winget index needs only the locale manifests: `git clone --depth 1
+--filter=blob:none --no-checkout https://github.com/microsoft/winget-pkgs`, then
+`git sparse-checkout set --no-cone '/manifests/**/*.locale.en-US.yaml'` and
+`git checkout`. A winget command is used only when a package's `PackageUrl` is
+the tool's own URL; a pip/npm/cargo command only when the package names the
+tool's repository as its source.
+
+Load it into a database with the `ingest_arf` job (`file_path` set to the raw
+GitHub URL of `data/catalog/catalog.json`) or locally with
+`python -m meraglym.etl.ingest_arf --file data/catalog/catalog.json`. The
+desktop seed database is built from it. Ingesting the plain OSINT Framework
+tree later keeps the install fields and ratings.
+
 ## OSINT jobs (web UI + API)
 
 The **Jobs** panel queues OSINT adapter runs for the Python worker

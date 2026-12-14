@@ -2,7 +2,9 @@
  * Build the seed SQLite database bundled with the desktop app.
  *
  *   1. Create a fresh resources/app.db from prisma/schema.sqlite.prisma.
- *   2. Ingest the OSINT framework tree from the bundled public/arf.json.
+ *   2. Ingest the tool catalog from data/catalog/catalog.json: the OSINT
+ *      framework tree (public/arf.json) plus the imported tool lists, built by
+ *      scripts/catalog/build_catalog.py.
  *
  * The resulting file is shipped read-only in the installer and copied into the
  * user's writable app-data directory on first launch.
@@ -51,9 +53,9 @@ async function main(): Promise<void> {
   const adapter = new PrismaBetterSqlite3({ url: dbUrl });
   const prisma = new PrismaClient({ adapter });
   try {
-    console.log("Ingesting OSINT framework tree from public/arf.json ...");
+    console.log("Ingesting the tool catalog from data/catalog/catalog.json ...");
     const result = await ingestArf(prisma as unknown as PrismaNodeClient, {
-      source: path.join(root, "public", "arf.json"),
+      source: path.join(root, "data", "catalog", "catalog.json"),
     });
     console.log(
       `Seed DB ready: ${result.inserted} inserted, ${result.updated} updated, ${result.total} total nodes.`,

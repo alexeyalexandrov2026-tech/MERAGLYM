@@ -69,7 +69,8 @@ def run_etl(source: str):
     if source.startswith(("http://", "https://")):
         import httpx
         print(f"Downloading {source}...")
-        response = httpx.get(source)
+        # The full catalog is tens of MB: allow time for it.
+        response = httpx.get(source, timeout=120.0)
         response.raise_for_status()
         data = response.json()
     else:
@@ -150,8 +151,9 @@ def run_etl(source: str):
                         "bestFor" = %s, input = %s, output = %s, opsec = %s, "opsecNote" = %s,
                         "localInstall" = %s, "googleDork" = %s, registration = %s, "editUrl" = %s,
                         api = %s, "invitationOnly" = %s, deprecated = %s,
-                        instruction = %s, command = %s, platform = %s, stars = %s,
-                        "lastActivity" = %s, archived = %s
+                        instruction = COALESCE(%s, instruction), command = COALESCE(%s, command),
+                        platform = COALESCE(%s, platform), stars = COALESCE(%s, stars),
+                        "lastActivity" = COALESCE(%s, "lastActivity"), archived = COALESCE(%s, archived)
                     WHERE id = %s
                 ''', [(*params, node_id) for node_id, params in updates.items()])
 

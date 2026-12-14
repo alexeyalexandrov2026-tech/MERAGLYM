@@ -5,12 +5,14 @@ import type { Node } from "@prisma/client";
 import { useI18n } from "@/lib/i18nContext";
 import { isWebUrl } from "@/lib/url";
 import { isFree } from "@/lib/pricing";
+import { isStale } from "@/lib/stale";
 import { categoryBlurb, categoryIcon } from "@/lib/categoryInfo";
 import ToolBadges from "./ToolBadges";
 import ToolInstall from "./ToolInstall";
 
 /** Cards drawn at once in a category; "show more" adds another page. */
 const PAGE_SIZE = 100;
+
 
 interface CategoryViewProps {
   category: { id: number; name: string; key: string };
@@ -29,6 +31,12 @@ export default function CategoryView({ category, onBack }: CategoryViewProps) {
   const [freeOnly, setFreeOnly] = useState(false);
   const [liveOnly, setLiveOnly] = useState(false);
   const [noSignup, setNoSignup] = useState(false);
+  const [showStale, setShowStale] = useState(false);
+  // A large category is cut at the API's limit, so a chosen sub-category loads
+  // its own tools in full.
+  const subKey = sub === null ? null : `${sub}:${locale}`;
+  const [subLoaded, setSubLoaded] = useState<{ key: string; nodes: Node[] } | null>(null);
+  const subNodes = subKey !== null && subLoaded && subLoaded.key === subKey ? subLoaded.nodes : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -44,6 +52,22 @@ export default function CategoryView({ category, onBack }: CategoryViewProps) {
       cancelled = true;
     };
   }, [category.id, locale, requestKey]);
+
+  useEffect(() => {
+    if (sub === null || subKey === null) return;
+    let cancelled = false;
+    fetch(`/api/nodes?ancestorId=${sub}&lang=${locale}`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: Node[]) => {
+        if (!cancelled) setSubLoaded({ key: subKey, nodes: data });
+      })
+      .catch(() => {
+        if (!cancelled) setSubLoaded({ key: subKey, nodes: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sub, subKey, locale]);
 
   const { subFolders, folderName, inSub } = useMemo(() => {
     const list = nodes ?? [];
@@ -61,17 +85,18 @@ export default function CategoryView({ category, onBack }: CategoryViewProps) {
     };
   }, [nodes, category.id]);
 
-  const tools = (nodes ?? []).filter((n) => n.type !== "folder");
+  const source = sub === null ? nodes : subNodes;
+  const tools = (source ?? []).filter((n) => n.type !== "folder");
   const visible = tools.filter(
     (n) =>
-      (sub === null || inSub(n) === sub) &&
+      (showStale || !isStale(n)) &&
       (!freeOnly || isFree(n.pricing)) &&
       (!liveOnly || n.status === "live") &&
       (!noSignup || !n.registration),
   );
   // Large categories are drawn PAGE_SIZE cards at a time; a new filter or
   // sub-category starts again from the first page.
-  const viewKey = `${requestKey}:${sub}:${freeOnly}:${liveOnly}:${noSignup}`;
+  const viewKey = `${requestKey}:${sub}:${freeOnly}:${liveOnly}:${noSignup}:${showStale}`;
   const [page, setPage] = useState<{ key: string; count: number }>({ key: viewKey, count: PAGE_SIZE });
   const shown = page.key === viewKey ? page.count : PAGE_SIZE;
 
@@ -108,14 +133,17 @@ export default function CategoryView({ category, onBack }: CategoryViewProps) {
         <label>
           <input type="checkbox" checked={noSignup} onChange={(e) => setNoSignup(e.target.checked)} /> {t("categoryView.noSignup")}
         </label>
-        {nodes && (
+        <label>
+          <input type="checkbox" checked={showStale} onChange={(e) => setShowStale(e.target.checked)} /> {t("categoryView.showStale")}
+        </label>
+        {source && (
           <span className="category-count">
             {t("categoryView.showing").replace("{n}", String(visible.length)).replace("{total}", String(tools.length))}
           </span>
         )}
       </div>
 
-      {nodes === null ? (
+      {source === null ? (
         <div className="muted-mono">{t("categoryView.loading")}</div>
       ) : visible.length === 0 ? (
         <div className="muted-mono">{t("categoryView.noTools")}</div>

@@ -88,6 +88,15 @@ const NODE_FIELDS = [
 ] as const satisfies readonly (keyof NodeFields)[];
 
 /**
+ * Install details and rating are kept when a source leaves them out: the
+ * upstream OSINT Framework tree has none of them, and refreshing from it must
+ * not erase what the bundled catalog added.
+ */
+const KEEP_IF_ABSENT = [
+  "instruction", "command", "platform", "stars", "lastActivity", "archived",
+] as const satisfies readonly (keyof NodeFields)[];
+
+/**
  * Minimal structural view of the parts of the Prisma client this module needs.
  * Both the Postgres and SQLite generated clients satisfy it; call sites pass
  * their client with a cast.
@@ -117,8 +126,11 @@ export interface IngestResult {
   total: number;
 }
 
-/** Largest arf.json accepted from the network (the bundled one is about 1 MB). */
-export const MAX_ARF_BYTES = 20 * 1024 * 1024;
+/**
+ * Largest tree accepted from the network: the OSINT Framework arf.json is about
+ * 1 MB, the full catalog (data/catalog/catalog.json) a few tens of MB.
+ */
+export const MAX_ARF_BYTES = 64 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 30_000;
 
 /**
@@ -302,6 +314,9 @@ export async function ingestArf(
       let nodeId: number;
       if (match) {
         nodeId = match.id;
+        for (const f of KEEP_IF_ABSENT) {
+          if (fields[f] === null) (fields as Record<string, unknown>)[f] = match[f] ?? null;
+        }
         if (NODE_FIELDS.some((f) => (match[f] ?? null) !== fields[f])) {
           await prisma.node.update({ where: { id: match.id }, data: fields });
           Object.assign(match, fields);

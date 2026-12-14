@@ -171,6 +171,27 @@ export const CATEGORY_INFO: Record<string, { icon: string; en: string; ru: strin
     en: "Courses, guides and exercises to learn OSINT.",
     ru: "Курсы, руководства и задания, чтобы научиться OSINT.",
   },
+  // General software from the imported tool lists, after the OSINT sections.
+  "Desktop Apps": {
+    icon: "▣",
+    en: "Programs for Windows, macOS and Linux, and command-line tools.",
+    ru: "Программы для Windows, macOS и Linux и утилиты командной строки.",
+  },
+  "Developer Libraries": {
+    icon: "{ }",
+    en: "Libraries for Go, Rust, C++, Python, JavaScript, iOS and Android.",
+    ru: "Библиотеки для Go, Rust, C++, Python, JavaScript, iOS и Android.",
+  },
+  "Developer Tools & Services": {
+    icon: "⚙",
+    en: "Free developer services, design tools, editors and open-source alternatives.",
+    ru: "Бесплатные сервисы для разработчиков, дизайн, редакторы и открытые альтернативы.",
+  },
+  "Self-Hosted & Sysadmin": {
+    icon: "⌂",
+    en: "Software to run on your own server, Docker and tunnels.",
+    ru: "Программы для своего сервера, Docker и туннели.",
+  },
 };
 
 const ORDER = Object.keys(CATEGORY_INFO);
