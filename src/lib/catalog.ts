@@ -66,45 +66,74 @@ export function resetCatalogOverviewCache(): void {
   overviewCache = null;
 }
 
+const SKELETON = { id: true, parentId: true, type: true, name: true, pricing: true, status: true } as const;
+
+/**
+ * Tool counts per top-level category without reading every tool: the folders
+ * (about a thousand) and the tools grouped by folder, pricing and status
+ * (about as many rows) are enough. Plain Prisma queries, so the same code runs
+ * on PostgreSQL and on the desktop app's SQLite.
+ */
 async function loadCounts(prisma: PrismaClient): Promise<OverviewCounts> {
-  const skeleton: Skeleton[] = await prisma.node.findMany({
-    select: { id: true, parentId: true, type: true, name: true, pricing: true, status: true },
+  const roots: Skeleton[] = await prisma.node.findMany({ where: { parentId: null }, select: SKELETON });
+  const top: Skeleton[] =
+    roots.length === 1 && roots[0].type === "folder"
+      ? [...roots, ...(await prisma.node.findMany({ where: { parentId: roots[0].id }, select: SKELETON }))]
+      : roots;
+  const ids = topLevelIds(top);
+
+  const folders = await prisma.node.findMany({
+    where: { type: "folder" },
+    select: { id: true, parentId: true },
   });
-  const children = new Map<number, Skeleton[]>();
-  for (const n of skeleton) {
-    if (n.parentId === null) continue;
-    const list = children.get(n.parentId) ?? [];
-    list.push(n);
-    children.set(n.parentId, list);
-  }
-  const count = (id: number): Counts => {
-    const acc = { tools: 0, free: 0, live: 0 };
-    const stack = [...(children.get(id) ?? [])];
-    while (stack.length) {
-      const n = stack.pop()!;
-      if (n.type === "folder") {
-        stack.push(...(children.get(n.id) ?? []));
-        continue;
+  const parentOf = new Map(folders.map((f) => [f.id, f.parentId]));
+  const topIds = new Set(ids);
+  // The top-level category a folder sits in (itself if it is one).
+  const categoryOf = new Map<number, number | null>();
+  const resolve = (id: number): number | null => {
+    if (categoryOf.has(id)) return categoryOf.get(id)!;
+    const chain: number[] = [];
+    let cur: number | null | undefined = id;
+    let found: number | null = null;
+    while (cur !== null && cur !== undefined && chain.length <= folders.length) {
+      if (topIds.has(cur)) {
+        found = cur;
+        break;
       }
-      acc.tools += 1;
-      if (isFree(n.pricing)) acc.free += 1;
-      if (n.status === "live") acc.live += 1;
+      if (categoryOf.has(cur)) {
+        found = categoryOf.get(cur)!;
+        break;
+      }
+      chain.push(cur);
+      cur = parentOf.get(cur);
     }
-    return acc;
+    for (const c of chain) categoryOf.set(c, found);
+    return found;
   };
 
-  const ids = topLevelIds(skeleton);
-  const tools = skeleton.filter((n) => n.type !== "folder");
-  return {
-    ids,
-    counts: new Map(ids.map((id) => [id, count(id)])),
-    stats: {
-      tools: tools.length,
-      categories: ids.length,
-      free: tools.filter((n) => isFree(n.pricing)).length,
-      live: tools.filter((n) => n.status === "live").length,
-    },
-  };
+  const groups = await prisma.node.groupBy({
+    by: ["parentId", "pricing", "status"],
+    where: { type: { not: "folder" } },
+    _count: { _all: true },
+  });
+  const counts = new Map<number, Counts>(ids.map((id) => [id, { tools: 0, free: 0, live: 0 }]));
+  const stats = { tools: 0, categories: ids.length, free: 0, live: 0 };
+  for (const g of groups) {
+    const n = g._count._all;
+    const free = isFree(g.pricing) ? n : 0;
+    const live = g.status === "live" ? n : 0;
+    stats.tools += n;
+    stats.free += free;
+    stats.live += live;
+    const category = g.parentId === null ? null : resolve(g.parentId);
+    const acc = category === null ? undefined : counts.get(category);
+    if (acc) {
+      acc.tools += n;
+      acc.free += free;
+      acc.live += live;
+    }
+  }
+  return { ids, counts, stats };
 }
 
 export async function getCatalogOverview(
