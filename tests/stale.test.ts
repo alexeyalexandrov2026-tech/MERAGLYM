@@ -16,3 +16,11 @@ test("a project untouched for three years is stale, a recent one is not", () => 
 test("a tool with no rating data (a website) is never hidden", () => {
   assert.equal(isStale({ archived: null, lastActivity: null }, now), false);
 });
+
+test("tools the source marks deprecated, down or defunct are hidden", () => {
+  assert.equal(isStale({ archived: null, lastActivity: null, deprecated: true }, now), true);
+  assert.equal(isStale({ archived: null, lastActivity: null, status: "down" }, now), true);
+  assert.equal(isStale({ archived: null, lastActivity: null, status: "defunct" }, now), true);
+  assert.equal(isStale({ archived: null, lastActivity: null, status: "degraded" }, now), false);
+  assert.equal(isStale({ archived: null, lastActivity: null, status: "live", deprecated: false }, now), false);
+});

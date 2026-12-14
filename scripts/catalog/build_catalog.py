@@ -36,6 +36,9 @@ ARF = ROOT / "public" / "arf.json"
 # assets are capped at 25 MiB a file. The seed build and the worker read it.
 OUT = ROOT / "data" / "catalog" / "catalog.json"
 CIS = ROOT / "data" / "sources" / "cis-osint-71.md"
+# Tools whose link no longer works (domain gone, page removed). They are left
+# out of the tree and of every source, so a rebuild does not bring them back.
+REMOVED = ROOT / "data" / "catalog" / "removed.json"
 
 WINGET = "winget install --id {id} -e --silent --accept-package-agreements --accept-source-agreements"
 
@@ -179,6 +182,13 @@ def short_description(text: str | None) -> str | None:
     if len(out) > 300:
         out = out[:297].rsplit(" ", 1)[0] + "..."
     return out or None
+
+
+def url_key(raw: str) -> str:
+    """The normalized form of a tool URL (GitHub repos) or the URL itself."""
+    return normalize_url(raw) or (
+        raw if raw.startswith(("http://", "https://")) else ""
+    )
 
 
 def walk(node: dict, path: tuple[str, ...] = ()):
@@ -427,15 +437,28 @@ class Builder:
         return tuple(path)
 
     def build(self) -> None:
+        removed = {
+            url_key(r["url"]) for r in json.loads(REMOVED.read_text(encoding="utf-8"))
+        }
+        for node, _ in walk(self.root):
+            kids = node.get("children")
+            if kids:
+                kept = [
+                    c
+                    for c in kids
+                    if c.get("type") == "folder"
+                    or url_key(c.get("url") or "") not in removed
+                ]
+                for _ in range(len(kids) - len(kept)):
+                    self.count("removed")
+                node["children"] = kept
+
         existing: dict[str, dict] = {}
         # A tool listed in several sections: the copies after the first get
         # the first copy's install fields and rating once the build is done.
         copies: dict[str, list[dict]] = {}
         for node, _ in walk(self.root):
-            raw = node.get("url") or ""
-            url = normalize_url(raw) or (
-                raw if raw.startswith(("http://", "https://")) else ""
-            )
+            url = url_key(node.get("url") or "")
             if node.get("type") != "folder" and url:
                 existing.setdefault(url, node)
                 copies.setdefault(url, []).append(node)
@@ -456,6 +479,9 @@ class Builder:
         # 2. The curated CIS catalog: enrich what is there, add the rest.
         for item in parse_cis():
             url = normalize_url(item["url"]) or item["url"]
+            if url_key(item["url"]) in removed:
+                self.count("skip:removed")
+                continue
             meta = self.gh(url)
             command = fix_cis_command(item.get("command"), self.winget_ids)
             if url in existing:
@@ -497,6 +523,9 @@ class Builder:
         for line in (self.work / "raw.jsonl").open(encoding="utf-8"):
             rec = json.loads(line)
             url = rec["url"]
+            if url_key(url) in removed:
+                self.count("skip:removed")
+                continue
             meta = self.gh(url)
             if meta is None and url.startswith("https://github.com/"):
                 self.count("skip:repo-missing")
