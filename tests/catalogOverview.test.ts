@@ -32,12 +32,15 @@ test("counts tools per top-level category", async () => {
   assert.deepEqual(o.stats, { tools: 2, categories: 1, free: 1, live: 1 });
 });
 
-test("reads the whole tree once per cache period", async () => {
+test("reads the whole tree once per cache period, across request clients", async () => {
+  // Cloudflare gets a new Prisma client for every request.
   resetCatalogOverviewCache();
-  const { prisma, calls } = fakePrisma();
-  await getCatalogOverview(prisma, "en", 0);
-  await getCatalogOverview(prisma, "ru", 1000);
-  assert.equal(calls.skeleton, 1);
-  await getCatalogOverview(prisma, "en", OVERVIEW_TTL_MS + 1);
-  assert.equal(calls.skeleton, 2);
+  const first = fakePrisma();
+  const second = fakePrisma();
+  const third = fakePrisma();
+  await getCatalogOverview(first.prisma, "en", 0);
+  await getCatalogOverview(second.prisma, "ru", 1000);
+  assert.equal(first.calls.skeleton + second.calls.skeleton, 1);
+  await getCatalogOverview(third.prisma, "en", OVERVIEW_TTL_MS + 1);
+  assert.equal(third.calls.skeleton, 1);
 });

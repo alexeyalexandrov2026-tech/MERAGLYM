@@ -57,7 +57,9 @@ interface OverviewCounts {
  * like the search route's Russian index. New imports show up after that.
  */
 export const OVERVIEW_TTL_MS = 5 * 60 * 1000;
-let overviewCache: { at: number; prisma: PrismaClient; value: OverviewCounts } | null = null;
+// Not keyed by the client: on Cloudflare getPrisma() makes a new client for
+// every request, while the process always reads the same database.
+let overviewCache: { at: number; value: OverviewCounts } | null = null;
 
 /** Forget cached counts (tests, and callers that just changed the tree). */
 export function resetCatalogOverviewCache(): void {
@@ -110,8 +112,8 @@ export async function getCatalogOverview(
   locale: Locale,
   now: number = Date.now(),
 ): Promise<CatalogOverview> {
-  if (!overviewCache || overviewCache.prisma !== prisma || now - overviewCache.at > OVERVIEW_TTL_MS) {
-    overviewCache = { at: now, prisma, value: await loadCounts(prisma) };
+  if (!overviewCache || now - overviewCache.at > OVERVIEW_TTL_MS) {
+    overviewCache = { at: now, value: await loadCounts(prisma) };
   }
   const { ids, counts, stats } = overviewCache.value;
 
