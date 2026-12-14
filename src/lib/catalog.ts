@@ -43,7 +43,28 @@ function topLevelIds(nodes: Skeleton[]): number[] {
   return roots.sort((a, b) => a.name.localeCompare(b.name)).map((n) => n.id);
 }
 
-export async function getCatalogOverview(prisma: PrismaClient, locale: Locale): Promise<CatalogOverview> {
+type Counts = { tools: number; free: number; live: number };
+
+interface OverviewCounts {
+  ids: number[];
+  counts: Map<number, Counts>;
+  stats: CatalogOverview["stats"];
+}
+
+/**
+ * Counting every category means reading the whole tree (tens of thousands of
+ * rows once tool lists are imported), so the result is kept for a few minutes,
+ * like the search route's Russian index. New imports show up after that.
+ */
+export const OVERVIEW_TTL_MS = 5 * 60 * 1000;
+let overviewCache: { at: number; prisma: PrismaClient; value: OverviewCounts } | null = null;
+
+/** Forget cached counts (tests, and callers that just changed the tree). */
+export function resetCatalogOverviewCache(): void {
+  overviewCache = null;
+}
+
+async function loadCounts(prisma: PrismaClient): Promise<OverviewCounts> {
   const skeleton: Skeleton[] = await prisma.node.findMany({
     select: { id: true, parentId: true, type: true, name: true, pricing: true, status: true },
   });
@@ -54,7 +75,7 @@ export async function getCatalogOverview(prisma: PrismaClient, locale: Locale): 
     list.push(n);
     children.set(n.parentId, list);
   }
-  const count = (id: number) => {
+  const count = (id: number): Counts => {
     const acc = { tools: 0, free: 0, live: 0 };
     const stack = [...(children.get(id) ?? [])];
     while (stack.length) {
@@ -71,6 +92,29 @@ export async function getCatalogOverview(prisma: PrismaClient, locale: Locale): 
   };
 
   const ids = topLevelIds(skeleton);
+  const tools = skeleton.filter((n) => n.type !== "folder");
+  return {
+    ids,
+    counts: new Map(ids.map((id) => [id, count(id)])),
+    stats: {
+      tools: tools.length,
+      categories: ids.length,
+      free: tools.filter((n) => isFree(n.pricing)).length,
+      live: tools.filter((n) => n.status === "live").length,
+    },
+  };
+}
+
+export async function getCatalogOverview(
+  prisma: PrismaClient,
+  locale: Locale,
+  now: number = Date.now(),
+): Promise<CatalogOverview> {
+  if (!overviewCache || overviewCache.prisma !== prisma || now - overviewCache.at > OVERVIEW_TTL_MS) {
+    overviewCache = { at: now, prisma, value: await loadCounts(prisma) };
+  }
+  const { ids, counts, stats } = overviewCache.value;
+
   const full = await prisma.node.findMany({ where: { id: { in: ids } } });
   const byId = new Map(full.map((n) => [n.id, n]));
   const topNodes = ids.map((id) => byId.get(id)).filter((n): n is Node => !!n);
@@ -79,18 +123,12 @@ export async function getCatalogOverview(prisma: PrismaClient, locale: Locale): 
     id: node.id,
     name: localizeNode(node, locale).name,
     key: node.name,
-    ...count(node.id),
+    ...(counts.get(node.id) ?? { tools: 0, free: 0, live: 0 }),
   }));
-  const tools = skeleton.filter((n) => n.type !== "folder");
   return {
     topNodes: topNodes.map((n) => localizeNode(n, locale)),
     categories,
-    stats: {
-      tools: tools.length,
-      categories: categories.length,
-      free: tools.filter((n) => isFree(n.pricing)).length,
-      live: tools.filter((n) => n.status === "live").length,
-    },
+    stats: { ...stats, categories: categories.length },
   };
 }
 
