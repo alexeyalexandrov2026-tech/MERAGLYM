@@ -1,7 +1,7 @@
 // Runs the Python job worker (python/Dockerfile) on Cloudflare Containers.
 // A cron trigger fires every minute; the Durable Object starts one container
 // that runs `meraglym.etl.worker --once`: it reaps lost jobs, runs every job that
-// is runnable now and exits. Overlapping triggers wait for the active run, so at
+// is runnable now and exits (queueing the weekly catalogue ingest when due). Overlapping triggers wait for the active run, so at
 // most one pass runs at a time. The pass at minute 0 also purges expired data.
 import { DurableObject } from "cloudflare:workers";
 
@@ -12,6 +12,8 @@ interface Env {
   RU_PROXY_URL?: string;
   DATA_RETENTION_DAYS?: string;
   AUDIT_RETENTION_DAYS?: string;
+  /** Weekly catalogue ingest source (see python/meraglym/etl/worker.py). */
+  CATALOG_URL?: string;
 }
 
 export class JobRunner extends DurableObject<Env> {
@@ -34,7 +36,7 @@ export class JobRunner extends DurableObject<Env> {
         DATABASE_URL: this.env.DATABASE_URL,
         WORKER_PURGE: purge ? "1" : "0",
       };
-      for (const key of ["DATABASE_SCHEMA", "RU_PROXY_URL", "DATA_RETENTION_DAYS", "AUDIT_RETENTION_DAYS"] as const) {
+      for (const key of ["DATABASE_SCHEMA", "RU_PROXY_URL", "DATA_RETENTION_DAYS", "AUDIT_RETENTION_DAYS", "CATALOG_URL"] as const) {
         const value = this.env[key];
         if (value) env[key] = value;
       }
