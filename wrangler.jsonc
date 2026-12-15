@@ -29,7 +29,11 @@
   "keep_vars": true,
   "assets": {
     "directory": ".open-next/assets",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    // Serve public/offline.html at its own path. The default ("auto-trailing-slash")
+    // redirects /offline.html to /offline, and the service worker cannot answer a
+    // page load with a redirected response, so the offline page would never show.
+    "html_handling": "none"
   },
   "services": [
     {
