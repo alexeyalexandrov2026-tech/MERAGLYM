@@ -3,7 +3,7 @@
 # a job for an adapter whose tool is missing fails with
 # EXTERNAL_DEPENDENCY_UNAVAILABLE until the tool is mounted and its *_PATH
 # variable is set (see README.md).
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 ENV PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
