@@ -45,7 +45,7 @@
     "electron": "^44.4.5",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
-    "eslint": "^9",
+    "eslint": "^10",
     "eslint-config-next": "^16.5.1",
     "prisma": "^7.10.1",
     "ts-node": "^10.9.2",
